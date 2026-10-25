@@ -86,6 +86,17 @@
 #define DDP_COMPONENT_UFOE0		DDP_COMPONENT_UFOE
 #define DDP_COMPONENT_GAMMA0		DDP_COMPONENT_GAMMA
 #define DDP_COMPONENT_ETHDR_MIXER0	DDP_COMPONENT_ETHDR_MIXER
+/* MT6873 display pipeline routing registers. */
+#define MT6873_DISP_TOVL0_OUT0_MOUT_EN		0xf18
+#define MT6873_DISP_TOVL0_OUT1_MOUT_EN		0xf1c
+#define MT6873_DISP_OVL0_MOUT_EN			0xf04
+#define MT6873_DISP_RDMA0_SEL_IN		0xf2c
+#define MT6873_DISP_RDMA0_RSZ0_SOUT_SEL		0xf30
+#define MT6873_DISP_DSI0_SEL_IN			0xf40
+
+#define MT6873_TOVL0_OUT1_MOUT_EN_RDMA0		BIT(0)
+#define MT6873_RDMA0_SEL_IN_OVL0		0x0
+#define MT6873_RDMA0_SEL_IN_MASK			GENMASK(2, 0)
 
 /*
  * This macro adds a compile time check to make sure that the in/out
@@ -107,6 +118,26 @@ struct mtk_mmsys_routes {
 	u32 addr;
 	u32 mask;
 	u32 val;
+};
+
+static const struct mtk_mmsys_routes mt6873_mmsys_routing_table[] = {
+	/* OVL0 output blend must be enabled before forwarding to RDMA0. */
+	MMSYS_ROUTE(OVL0, RDMA0,
+		    MT6873_DISP_OVL0_MOUT_EN, BIT(0), BIT(0)),
+	MMSYS_ROUTE(OVL0, RDMA0,
+		    MT6873_DISP_TOVL0_OUT1_MOUT_EN,
+		    MT6873_TOVL0_OUT1_MOUT_EN_RDMA0,
+		    MT6873_TOVL0_OUT1_MOUT_EN_RDMA0),
+	MMSYS_ROUTE(OVL0, RDMA0,
+		    MT6873_DISP_RDMA0_SEL_IN,
+		    MT6873_RDMA0_SEL_IN_MASK,
+		    MT6873_RDMA0_SEL_IN_OVL0),
+	MMSYS_ROUTE(RDMA0, DSI0,
+		    MT6873_DISP_RDMA0_RSZ0_SOUT_SEL,
+		    GENMASK(1, 0), 0),
+	MMSYS_ROUTE(RDMA0, DSI0,
+		    MT6873_DISP_DSI0_SEL_IN,
+		    GENMASK(1, 0), 0),
 };
 
 /**

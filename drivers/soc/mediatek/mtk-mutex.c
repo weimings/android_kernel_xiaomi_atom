@@ -305,6 +305,7 @@
 #define MT8167_MUTEX_SOF_DPI0			2
 #define MT8167_MUTEX_SOF_DPI1			3
 #define MT8183_MUTEX_SOF_DSI0			1
+#define MT6873_MUTEX_SOF_DSI0			1
 #define MT8183_MUTEX_SOF_DPI0			2
 #define MT8188_MUTEX_SOF_DSI0			1
 #define MT8188_MUTEX_SOF_DP_INTF0		3
@@ -318,6 +319,7 @@
 #define MT8195_MUTEX_SOF_DPI1			5 /* for digital video out */
 
 #define MT8183_MUTEX_EOF_DSI0			(MT8183_MUTEX_SOF_DSI0 << 6)
+#define MT6873_MUTEX_EOF_DSI0			(MT6873_MUTEX_SOF_DSI0 << 6)
 #define MT8183_MUTEX_EOF_DPI0			(MT8183_MUTEX_SOF_DPI0 << 6)
 #define MT8188_MUTEX_EOF_DSI0			(MT8188_MUTEX_SOF_DSI0 << 7)
 #define MT8188_MUTEX_EOF_DP_INTF0		(MT8188_MUTEX_SOF_DP_INTF0 << 7)
@@ -356,6 +358,7 @@ struct mtk_mutex_data {
 	const u16 mutex_mod1_reg;
 	const u16 mutex_sof_reg;
 	const bool no_clk;
+	const bool clear_mod_before_add;
 };
 
 struct mtk_mutex_ctx {
@@ -442,6 +445,19 @@ static const u8 mt8183_mutex_mod[DDP_COMPONENT_ID_MAX] = {
 	[DDP_COMPONENT_RDMA0] = MT8183_MUTEX_MOD_DISP_RDMA0,
 	[DDP_COMPONENT_RDMA1] = MT8183_MUTEX_MOD_DISP_RDMA1,
 	[DDP_COMPONENT_WDMA0] = MT8183_MUTEX_MOD_DISP_WDMA0,
+};
+
+static const u8 mt6873_mutex_mod[DDP_COMPONENT_ID_MAX] = {
+	[DDP_COMPONENT_OVL0] = 0,
+	[DDP_COMPONENT_OVL_2L0] = 1,
+	[DDP_COMPONENT_RDMA0] = 2,
+	[DDP_COMPONENT_COLOR0] = 4,
+	[DDP_COMPONENT_CCORR] = 5,
+	[DDP_COMPONENT_AAL0] = 6,
+	[DDP_COMPONENT_GAMMA] = 7,
+	[DDP_COMPONENT_POSTMASK0] = 8,
+	[DDP_COMPONENT_DITHER0] = 9,
+	[DDP_COMPONENT_DSI0] = 12,
 };
 
 static const u8 mt8183_mutex_table_mod[MUTEX_MOD_IDX_MAX] = {
@@ -692,6 +708,11 @@ static const u16 mt8183_mutex_sof[DDP_MUTEX_SOF_MAX] = {
 	[MUTEX_SOF_DPI0] = MT8183_MUTEX_SOF_DPI0 | MT8183_MUTEX_EOF_DPI0,
 };
 
+static const u16 mt6873_mutex_sof[DDP_MUTEX_SOF_MAX] = {
+	[MUTEX_SOF_SINGLE_MODE] = MUTEX_SOF_SINGLE_MODE,
+	[MUTEX_SOF_DSI0] = MT6873_MUTEX_SOF_DSI0 | MT6873_MUTEX_EOF_DSI0,
+};
+
 static const u16 mt8186_mutex_sof[MUTEX_SOF_DSI3 + 1] = {
 	[MUTEX_SOF_SINGLE_MODE] = MUTEX_SOF_SINGLE_MODE,
 	[MUTEX_SOF_DSI0] = MT8186_MUTEX_SOF_DSI0 | MT8186_MUTEX_EOF_DSI0,
@@ -779,6 +800,23 @@ static const struct mtk_mutex_data mt8183_mutex_driver_data = {
 	.mutex_sof_reg = MT8183_MUTEX0_SOF0,
 	.mutex_table_mod = mt8183_mutex_table_mod,
 	.no_clk = true,
+};
+
+static const struct mtk_mutex_data mt6873_mutex_driver_data = {
+	.mutex_mod = mt6873_mutex_mod,
+	.mutex_sof = mt6873_mutex_sof,
+	.mutex_mod_reg = MT8183_MUTEX0_MOD0,
+	.mutex_mod1_reg = MT8183_MUTEX0_MOD1,
+	.mutex_sof_reg = MT8183_MUTEX0_SOF0,
+	/*
+	 * MT8183 is documented as not needing an explicit CG for the DISP mutex,
+	 * so its descriptor sets no_clk.  On MT6873 the gate MM_DISP_MUTEX0 is
+	 * observed closed (MMSYS CG_CON0 bit 0) whenever nothing requests it,
+	 * while the vendor display node explicitly asks for MMSYS_DISP_MUTEX0.
+	 * Keep the clock owned by this driver so the arbitration block that
+	 * drives SOF/EOF across the pipeline is actually clocked.
+	 */
+	.clear_mod_before_add = true,
 };
 
 static const struct mtk_mutex_data mt8186_mdp_mutex_driver_data = {
@@ -937,6 +975,16 @@ void mtk_mutex_add_comp(struct mtk_mutex *mutex,
 		       DISP_REG_MUTEX_SOF(mtx->data->mutex_sof_reg, mutex->id));
 }
 EXPORT_SYMBOL_GPL(mtk_mutex_add_comp);
+
+void mtk_mutex_clear_mod(struct mtk_mutex *mutex)
+{
+	struct mtk_mutex_ctx *mtx = container_of(mutex, struct mtk_mutex_ctx,
+						 mutex[mutex->id]);
+
+	if (mtx->data->clear_mod_before_add)
+		writel(0, mtx->regs + DISP_REG_MUTEX_MOD(mtx, 0, mutex->id));
+}
+EXPORT_SYMBOL_GPL(mtk_mutex_clear_mod);
 
 void mtk_mutex_remove_comp(struct mtk_mutex *mutex,
 			   enum mtk_ddp_comp_id id)
@@ -1137,6 +1185,7 @@ static const struct of_device_id mutex_driver_dt_match[] = {
 	{ .compatible = "mediatek,mt8167-disp-mutex", .data = &mt8167_mutex_driver_data },
 	{ .compatible = "mediatek,mt8173-disp-mutex", .data = &mt8173_mutex_driver_data },
 	{ .compatible = "mediatek,mt8183-disp-mutex", .data = &mt8183_mutex_driver_data },
+	{ .compatible = "mediatek,mt6873-disp-mutex", .data = &mt6873_mutex_driver_data },
 	{ .compatible = "mediatek,mt8186-disp-mutex", .data = &mt8186_mutex_driver_data },
 	{ .compatible = "mediatek,mt8186-mdp3-mutex", .data = &mt8186_mdp_mutex_driver_data },
 	{ .compatible = "mediatek,mt8188-disp-mutex", .data = &mt8188_mutex_driver_data },

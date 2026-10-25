@@ -18,6 +18,15 @@ description: |
 
 allOf:
   - $ref: /schemas/display/dsi-controller.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6873-dsi
+    then: {}
+    else:
+      required:
+        - power-domains
 
 properties:
   compatible:
@@ -30,6 +39,7 @@ properties:
           - mediatek,mt8183-dsi
           - mediatek,mt8186-dsi
           - mediatek,mt8188-dsi
+          - mediatek,mt6873-dsi
       - items:
           - enum:
               - mediatek,mt6795-dsi
@@ -101,7 +111,6 @@ required:
   - compatible
   - reg
   - interrupts
-  - power-domains
   - clocks
   - clock-names
   - phys

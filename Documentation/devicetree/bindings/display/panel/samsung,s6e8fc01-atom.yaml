@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/samsung,s6e8fc01-atom.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S6E8FC01 panel in Xiaomi Redmi 10X 5G
+
+maintainers:
+  - Radiqalo <79498706+Radiqalo@users.noreply.github.com>
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    const: samsung,s6e8fc01-atom
+
+  reg:
+    maxItems: 1
+
+  vibr-supply:
+    description: MT6359 vibrator LDO used as the panel's 3.0 V supply.
+
+  pm-enable-gpios:
+    maxItems: 1
+    description: Panel power enable GPIO.
+
+  reset-gpios:
+    maxItems: 1
+
+  port:
+    $ref: /schemas/graph.yaml#/properties/port
+
+required:
+  - compatible
+  - reg
+  - vibr-supply
+  - pm-enable-gpios
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "samsung,s6e8fc01-atom";
+            reg = <0>;
+            vibr-supply = <&vibr>;
+            pm-enable-gpios = <&pio 29 GPIO_ACTIVE_HIGH>;
+            reset-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&dsi_out>;
+                };
+            };
+        };
+    };
+...

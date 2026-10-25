@@ -8,6 +8,13 @@ config DRM_PANEL
 menu "Display Panels"
 	depends on DRM && DRM_PANEL
 
+config DRM_PANEL_SAMSUNG_S6E8FC01_ATOM
+	tristate "Samsung S6E8FC01 1080x2400 panel for Xiaomi atom"
+	depends on OF && DRM_MIPI_DSI && GPIOLIB && REGULATOR
+	help
+	  Say Y here to enable the Samsung S6E8FC01 1080x2400 panel used by
+	  the Xiaomi Redmi 10X 5G (atom).
+
 config DRM_PANEL_ABT_Y030XX067A
 	tristate "ABT Y030XX067A 320x480 LCD panel"
 	depends on OF && SPI

@@ -14,6 +14,7 @@
 #include <linux/platform_device.h>
 #include <linux/reset.h>
 #include <linux/units.h>
+#include <linux/workqueue.h>
 
 #include <video/mipi_display.h>
 #include <video/videomode.h>
@@ -68,6 +69,15 @@
 #define EXT_TE_EDGE			BIT(10)
 #define MAX_RTN_SIZE			GENMASK(15, 12)
 #define HSTX_CKLP_EN			BIT(16)
+
+/*
+ * DSI internal read/write memory (the FIFO feeding the serializer) continuous
+ * mode.  The MT6873 vendor display driver writes 0x3c here on every mode set
+ * (ddp_dsi.c, DSI_TXRX_Control(), DSI_WMEM_CONTI); no mainline SoC before it
+ * had this register, so the generic driver never programs it.
+ */
+#define DSI_MEM_CONTI		0x90
+#define DSI_WMEM_CONTI		0x3c
 
 #define DSI_PSCTRL		0x1c
 #define DSI_PS_WC			GENMASK(13, 0)
@@ -134,6 +144,17 @@
 #define CLK_ZERO			GENMASK(23, 16)
 #define CLK_TRAIL			GENMASK(31, 24)
 
+/*
+ * Internal self-test pattern. Offsets and the SELF_PAT_MODE bit position are
+ * taken from the vendor mt6873 ddp_reg_dsi.h (DSI_BIST_PATTERN 0x178,
+ * DSI_BIST_CON 0x17c, SELF_PAT_MODE bit 6) and DSI_BIST_Pattern_Test(). The
+ * vendor only appends a DCS write for command mode; in video mode setting the
+ * bit after DSI start is enough.
+ */
+#define DSI_BIST_PATTERN	0x178
+#define DSI_BIST_CON		0x17c
+#define DSI_SELF_PAT_MODE		BIT(6)
+
 #define DSI_PHY_TIMECON3	0x11c
 #define CLK_HS_PREP			GENMASK(7, 0)
 #define CLK_HS_POST			GENMASK(15, 8)
@@ -194,6 +215,7 @@ struct mtk_dsi_driver_data {
 	bool has_size_ctl;
 	bool cmdq_long_packet_ctl;
 	bool support_per_frame_lp;
+	bool has_mem_conti;
 };
 
 struct mtk_dsi {
@@ -212,6 +234,7 @@ struct mtk_dsi {
 	struct clk *hs_clk;
 
 	u32 data_rate;
+	u32 data_rate_mbps;
 
 	unsigned long mode_flags;
 	enum mipi_dsi_pixel_format format;
@@ -221,6 +244,8 @@ struct mtk_dsi {
 	int refcount;
 	bool enabled;
 	bool lanes_ready;
+	bool bist_enabled;
+	u32 bist_color;
 	u32 irq_data;
 	wait_queue_head_t irq_wait_queue;
 	const struct mtk_dsi_driver_data *driver_data;
@@ -584,6 +609,9 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 	else
 		mtk_dsi_config_vdo_timing_per_line_lp(dsi);
 
+	if (dsi->driver_data->has_mem_conti)
+		writel(DSI_WMEM_CONTI, dsi->regs + DSI_MEM_CONTI);
+
 	mtk_dsi_ps_control(dsi, false);
 }
 
@@ -707,8 +735,18 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	}
 	bit_per_pixel = ret;
 
-	dsi->data_rate = DIV_ROUND_UP_ULL(dsi->vm.pixelclock * bit_per_pixel,
-					  dsi->lanes);
+	/*
+	 * A panel may require a specific per-lane bit rate instead of the rate
+	 * derived from the pixel clock.  MT6873 wants 1098 Mb/s here while the
+	 * mode implies 1075 Mb/s; the vendor panel params carry the same 1098,
+	 * and running the link slightly fast leaves the front porch idle instead
+	 * of risking a buffer underrun.
+	 */
+	if (dsi->data_rate_mbps)
+		dsi->data_rate = (u64)dsi->data_rate_mbps * HZ_PER_MHZ;
+	else
+		dsi->data_rate = DIV_ROUND_UP_ULL(dsi->vm.pixelclock * bit_per_pixel,
+						  dsi->lanes);
 
 	ret = clk_set_rate(dsi->hs_clk, dsi->data_rate);
 	if (ret < 0) {
@@ -737,6 +775,13 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		       dsi->regs + dsi->driver_data->reg_shadow_dbg_off);
 
 	mtk_dsi_reset_engine(dsi);
+	/*
+	 * LK can hand the display controller over in video mode. Panel DCS
+	 * initialization runs before the first DRM video frame, so explicitly
+	 * start in command mode instead of waiting for a VM_DONE that cannot
+	 * arrive yet.
+	 */
+	mtk_dsi_set_cmd_mode(dsi);
 	mtk_dsi_phy_timconfig(dsi);
 
 	mtk_dsi_ps_control(dsi, true);
@@ -795,6 +840,16 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
 
 	mtk_dsi_set_mode(dsi);
 	mtk_dsi_start(dsi);
+	if (dsi->bist_enabled) {
+		u32 con;
+
+		writel(dsi->bist_color, dsi->regs + DSI_BIST_PATTERN);
+		con = readl(dsi->regs + DSI_BIST_CON);
+		con |= DSI_SELF_PAT_MODE;
+		writel(con, dsi->regs + DSI_BIST_CON);
+		dev_info(dsi->host.dev, "DSI BIST pattern=%08x con=%08x\n",
+			 dsi->bist_color, readl(dsi->regs + DSI_BIST_CON));
+	}
 
 	dsi->enabled = true;
 }
@@ -1212,6 +1267,16 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		return PTR_ERR(dsi);
 
 	dsi->driver_data = of_device_get_match_data(dev);
+	if (!of_property_read_u32(dev->of_node, "mediatek,debug-bist-color",
+				  &dsi->bist_color)) {
+		dsi->bist_enabled = true;
+		dev_info(dev, "DSI self pattern enabled: %08x\n", dsi->bist_color);
+	}
+
+	if (!of_property_read_u32(dev->of_node, "mediatek,data-rate-mbps",
+				  &dsi->data_rate_mbps))
+		dev_info(dev, "DSI data rate fixed at %u Mb/s per lane\n",
+			 dsi->data_rate_mbps);
 
 	dsi->engine_clk = devm_clk_get(dev, "engine");
 	if (IS_ERR(dsi->engine_clk))
@@ -1292,6 +1357,14 @@ static const struct mtk_dsi_driver_data mt8183_dsi_driver_data = {
 	.has_size_ctl = true,
 };
 
+static const struct mtk_dsi_driver_data mt6873_dsi_driver_data = {
+	.reg_cmdq_off = 0x200,
+	.reg_vm_cmd_off = 0x130,
+	.reg_shadow_dbg_off = 0x190,
+	.has_size_ctl = true,
+	.has_mem_conti = true,
+};
+
 static const struct mtk_dsi_driver_data mt8186_dsi_driver_data = {
 	.reg_cmdq_off = 0xd00,
 	.reg_vm_cmd_off = 0x200,
@@ -1315,6 +1388,7 @@ static const struct of_device_id mtk_dsi_of_match[] = {
 	{ .compatible = "mediatek,mt8167-dsi", .data = &mt2701_dsi_driver_data },
 	{ .compatible = "mediatek,mt8173-dsi", .data = &mt8173_dsi_driver_data },
 	{ .compatible = "mediatek,mt8183-dsi", .data = &mt8183_dsi_driver_data },
+	{ .compatible = "mediatek,mt6873-dsi", .data = &mt6873_dsi_driver_data },
 	{ .compatible = "mediatek,mt8186-dsi", .data = &mt8186_dsi_driver_data },
 	{ .compatible = "mediatek,mt8188-dsi", .data = &mt8188_dsi_driver_data },
 	{ /* sentinel */ }

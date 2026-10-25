@@ -12,6 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/mediatek/mtk-cmdq.h>
+#include <linux/workqueue.h>
 
 #include "mtk_crtc.h"
 #include "mtk_ddp_comp.h"
@@ -51,6 +52,12 @@
 #define RDMA_OUTPUT_VALID_FIFO_THRESHOLD(bytes)		((bytes) / 16)
 #define RDMA_FIFO_SIZE(rdma)			((rdma)->data->fifo_size)
 #define DISP_RDMA_MEM_START_ADDR		0x0f00
+#define DISP_RDMA_IN_P_CNT			0x0120
+#define DISP_RDMA_IN_LINE_CNT			0x0124
+#define DISP_RDMA_OUT_P_CNT			0x0128
+#define DISP_RDMA_OUT_LINE_CNT			0x012c
+#define DISP_RDMA_DBG_OUT			0x0100
+#define DISP_RDMA_DBG_OUT1			0x010c
 
 #define RDMA_MEM_GMC				0x40402020
 
@@ -79,6 +86,7 @@ struct mtk_disp_rdma_data {
  * @data: local driver data
  */
 struct mtk_disp_rdma {
+	struct device			*dev;
 	struct clk			*clk;
 	void __iomem			*regs;
 	struct cmdq_client_reg		cmdq_reg;
@@ -319,6 +327,7 @@ static int mtk_disp_rdma_probe(struct platform_device *pdev)
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
+	priv->dev = dev;
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
@@ -394,6 +403,12 @@ static const struct mtk_disp_rdma_data mt8183_rdma_driver_data = {
 	.num_formats = ARRAY_SIZE(mt8173_formats),
 };
 
+static const struct mtk_disp_rdma_data mt6873_rdma_driver_data = {
+	.fifo_size = 35 * SZ_1K,
+	.formats = mt8173_formats,
+	.num_formats = ARRAY_SIZE(mt8173_formats),
+};
+
 static const struct mtk_disp_rdma_data mt8195_rdma_driver_data = {
 	.fifo_size = 1920,
 	.formats = mt8173_formats,
@@ -407,6 +422,8 @@ static const struct of_device_id mtk_disp_rdma_driver_dt_match[] = {
 	  .data = &mt8173_rdma_driver_data},
 	{ .compatible = "mediatek,mt8183-disp-rdma",
 	  .data = &mt8183_rdma_driver_data},
+	{ .compatible = "mediatek,mt6873-disp-rdma",
+	  .data = &mt6873_rdma_driver_data},
 	{ .compatible = "mediatek,mt8195-disp-rdma",
 	  .data = &mt8195_rdma_driver_data},
 	{},

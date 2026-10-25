@@ -24,11 +24,14 @@
 #define OVL_FME_CPL_INT					BIT(1)
 #define DISP_REG_OVL_INTSTA			0x0008
 #define DISP_REG_OVL_EN				0x000c
+#define OVL_HF_FOVL_CK_ON				BIT(10)
 #define DISP_REG_OVL_RST			0x0014
 #define DISP_REG_OVL_ROI_SIZE			0x0020
 #define DISP_REG_OVL_DATAPATH_CON		0x0024
 #define OVL_LAYER_SMI_ID_EN				BIT(0)
 #define OVL_BGCLR_SEL_IN				BIT(2)
+#define OVL_GCLAST_EN				BIT(24)
+#define OVL_OUTPUT_CLAMP				BIT(26)
 #define OVL_LAYER_AFBC_EN(n)				BIT(4+n)
 #define DISP_REG_OVL_ROI_BGCLR			0x0028
 #define DISP_REG_OVL_SRC_CON			0x002c
@@ -41,6 +44,13 @@
 #define OVL_CONST_BLEND					BIT(28)
 #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
 #define DISP_REG_OVL_RDMA_GMC(n)		(0x00c8 + 0x20 * (n))
+#define DISP_REG_OVL_RDMA_FIFO_CTRL(n)		(0x00d0 + 0x20 * (n))
+#define DISP_REG_OVL_RDMA_GMC_S2(n)		(0x01e0 + 0x4 * (n))
+#define DISP_REG_OVL_RDMA_GREQ_NUM		0x01f8
+#define DISP_REG_OVL_RDMA_GREQ_URG_NUM		0x01fc
+#define DISP_REG_OVL_RDMA_ULTRA_SRC		0x020c
+#define DISP_REG_OVL_RDMA_BUF_LOW(n)		(0x0210 + 0x4 * (n))
+#define DISP_REG_OVL_RDMA_BUF_HIGH(n)		(0x0220 + 0x4 * (n))
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
 #define DISP_REG_OVL_CLRFMT_EXT			0x02d0
 #define OVL_CON_CLRFMT_BIT_DEPTH_MASK(n)		(GENMASK(1, 0) << (4 * (n)))
@@ -146,6 +156,7 @@ struct mtk_disp_ovl_data {
 	bool fmt_rgb565_is_0;
 	bool smi_id_en;
 	bool supports_afbc;
+	bool has_mt6873_golden_settings;
 	const u32 blend_modes;
 	const u32 *formats;
 	size_t num_formats;
@@ -163,6 +174,8 @@ struct mtk_disp_ovl {
 	void __iomem			*regs;
 	struct cmdq_client_reg		cmdq_reg;
 	const struct mtk_disp_ovl_data	*data;
+	bool				debug_bg;
+	u32				debug_bg_color;
 	void				(*vblank_cb)(void *data);
 	void				*vblank_cb_data;
 };
@@ -260,6 +273,7 @@ void mtk_ovl_clk_disable(struct device *dev)
 void mtk_ovl_start(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+	u32 en = 1;
 
 	if (ovl->data->smi_id_en) {
 		unsigned int reg;
@@ -268,7 +282,14 @@ void mtk_ovl_start(struct device *dev)
 		reg = reg | OVL_LAYER_SMI_ID_EN;
 		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
 	}
-	writel_relaxed(0x1, ovl->regs + DISP_REG_OVL_EN);
+	if (ovl->data->has_mt6873_golden_settings) {
+		u32 reg = readl(ovl->regs + DISP_REG_OVL_DATAPATH_CON);
+
+		reg |= OVL_GCLAST_EN | OVL_OUTPUT_CLAMP;
+		writel(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
+		en |= OVL_HF_FOVL_CK_ON;
+	}
+	writel_relaxed(en, ovl->regs + DISP_REG_OVL_EN);
 }
 
 void mtk_ovl_stop(struct device *dev)
@@ -320,11 +341,37 @@ void mtk_ovl_config(struct device *dev, unsigned int w,
 		mtk_ddp_write_relaxed(cmdq_pkt, h << 16 | w, &ovl->cmdq_reg, ovl->regs,
 				      DISP_REG_OVL_ROI_SIZE);
 
+	if (ovl->data->has_mt6873_golden_settings) {
+		unsigned int i;
+
+		for (i = 0; i < ovl->data->layer_nr; i++) {
+			mtk_ddp_write(cmdq_pkt, 0x03ff03ff, &ovl->cmdq_reg,
+				      ovl->regs, DISP_REG_OVL_RDMA_GMC(i));
+			mtk_ddp_write(cmdq_pkt, 288 << 16, &ovl->cmdq_reg,
+				      ovl->regs, DISP_REG_OVL_RDMA_FIFO_CTRL(i));
+			mtk_ddp_write(cmdq_pkt, 191 | (95 << 16) | BIT(29),
+				      &ovl->cmdq_reg, ovl->regs,
+				      DISP_REG_OVL_RDMA_GMC_S2(i));
+			mtk_ddp_write(cmdq_pkt, 0, &ovl->cmdq_reg, ovl->regs,
+				      DISP_REG_OVL_RDMA_BUF_LOW(i));
+			mtk_ddp_write(cmdq_pkt, BIT(31), &ovl->cmdq_reg,
+				      ovl->regs, DISP_REG_OVL_RDMA_BUF_HIGH(i));
+		}
+		mtk_ddp_write(cmdq_pkt, 0xf1ff5555, &ovl->cmdq_reg,
+			      ovl->regs, DISP_REG_OVL_RDMA_GREQ_NUM);
+		mtk_ddp_write(cmdq_pkt, 0x5555, &ovl->cmdq_reg, ovl->regs,
+			      DISP_REG_OVL_RDMA_GREQ_URG_NUM);
+		mtk_ddp_write(cmdq_pkt, 0x8040, &ovl->cmdq_reg, ovl->regs,
+			      DISP_REG_OVL_RDMA_ULTRA_SRC);
+	}
+
 	/*
 	 * The background color must be opaque black (ARGB),
 	 * otherwise the alpha blending will have no effect
 	 */
-	mtk_ddp_write_relaxed(cmdq_pkt, OVL_COLOR_ALPHA, &ovl->cmdq_reg,
+	mtk_ddp_write_relaxed(cmdq_pkt,
+			      ovl->debug_bg ? ovl->debug_bg_color : OVL_COLOR_ALPHA,
+			      &ovl->cmdq_reg,
 			      ovl->regs, DISP_REG_OVL_ROI_BGCLR);
 
 	mtk_ddp_write(cmdq_pkt, 0x1, &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_RST);
@@ -379,7 +426,9 @@ void mtk_ovl_layer_on(struct device *dev, unsigned int idx,
 		      (GMC_THRESHOLD_BITS - ovl->data->gmc_bits);
 	gmc_thrshd_h = GMC_THRESHOLD_HIGH >>
 		      (GMC_THRESHOLD_BITS - ovl->data->gmc_bits);
-	if (ovl->data->gmc_bits == 10)
+	if (ovl->data->has_mt6873_golden_settings)
+		gmc_value = 0x03ff03ff;
+	else if (ovl->data->gmc_bits == 10)
 		gmc_value = gmc_thrshd_h | gmc_thrshd_h << 16;
 	else
 		gmc_value = gmc_thrshd_l | gmc_thrshd_l << 8 |
@@ -505,6 +554,32 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
 	unsigned int blend_mode = state->base.pixel_blend_mode;
 	unsigned int ignore_pixel_alpha = 0;
 	unsigned int con;
+
+	if (ovl->debug_bg) {
+		if (!idx) {
+			unsigned int i;
+
+			mtk_ddp_write_mask(cmdq_pkt, 0,
+				      &ovl->cmdq_reg, ovl->regs,
+				      DISP_REG_OVL_DATAPATH_CON,
+				      OVL_BGCLR_SEL_IN);
+			mtk_ddp_write(cmdq_pkt, 0, &ovl->cmdq_reg, ovl->regs,
+				      DISP_REG_OVL_SRC_CON);
+			for (i = 0; i < ovl->data->layer_nr; i++)
+				mtk_ddp_write(cmdq_pkt, 0, &ovl->cmdq_reg, ovl->regs,
+					      DISP_REG_OVL_RDMA_CTRL(i));
+			dev_info(dev, "OVL background: en=%08x inten=%08x intsta=%08x datapath=%08x src=%08x roi=%08x bg=%08x flow=%08x\n",
+				 readl(ovl->regs + DISP_REG_OVL_EN),
+				 readl(ovl->regs + DISP_REG_OVL_INTEN),
+				 readl(ovl->regs + DISP_REG_OVL_INTSTA),
+				 readl(ovl->regs + DISP_REG_OVL_DATAPATH_CON),
+				 readl(ovl->regs + DISP_REG_OVL_SRC_CON),
+				 readl(ovl->regs + DISP_REG_OVL_ROI_SIZE),
+				 readl(ovl->regs + DISP_REG_OVL_ROI_BGCLR),
+				 readl(ovl->regs + 0x240));
+		}
+		return;
+	}
 
 	if (!pending->enable) {
 		mtk_ovl_layer_off(dev, idx, cmdq_pkt);
@@ -638,6 +713,13 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 #endif
 
 	priv->data = of_device_get_match_data(dev);
+	if (!of_property_read_u32(dev->of_node,
+				  "mediatek,debug-background-color",
+				  &priv->debug_bg_color)) {
+		priv->debug_bg = true;
+		dev_info(dev, "debug background color enabled: %08x\n",
+			 priv->debug_bg_color);
+	}
 	platform_set_drvdata(pdev, priv);
 
 	ret = devm_request_irq(dev, irq, mtk_disp_ovl_irq_handler,
@@ -694,6 +776,28 @@ static const struct mtk_disp_ovl_data mt8183_ovl_driver_data = {
 	.addr = DISP_REG_OVL_ADDR_MT8173,
 	.gmc_bits = 10,
 	.layer_nr = 4,
+	.fmt_rgb565_is_0 = true,
+	.formats = mt8173_formats,
+	.num_formats = ARRAY_SIZE(mt8173_formats),
+};
+
+static const struct mtk_disp_ovl_data mt6873_ovl_driver_data = {
+	.addr = DISP_REG_OVL_ADDR_MT8173,
+	.gmc_bits = 10,
+	.smi_id_en = true,
+	.has_mt6873_golden_settings = true,
+	.layer_nr = 4,
+	.fmt_rgb565_is_0 = true,
+	.formats = mt8173_formats,
+	.num_formats = ARRAY_SIZE(mt8173_formats),
+};
+
+static const struct mtk_disp_ovl_data mt6873_ovl_2l_driver_data = {
+	.addr = DISP_REG_OVL_ADDR_MT8173,
+	.gmc_bits = 10,
+	.smi_id_en = true,
+	.has_mt6873_golden_settings = true,
+	.layer_nr = 2,
 	.fmt_rgb565_is_0 = true,
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
@@ -758,8 +862,12 @@ static const struct of_device_id mtk_disp_ovl_driver_dt_match[] = {
 	  .data = &mt8173_ovl_driver_data},
 	{ .compatible = "mediatek,mt8183-disp-ovl",
 	  .data = &mt8183_ovl_driver_data},
+	{ .compatible = "mediatek,mt6873-disp-ovl",
+	  .data = &mt6873_ovl_driver_data},
 	{ .compatible = "mediatek,mt8183-disp-ovl-2l",
 	  .data = &mt8183_ovl_2l_driver_data},
+	{ .compatible = "mediatek,mt6873-disp-ovl-2l",
+	  .data = &mt6873_ovl_2l_driver_data},
 	{ .compatible = "mediatek,mt8192-disp-ovl",
 	  .data = &mt8192_ovl_driver_data},
 	{ .compatible = "mediatek,mt8192-disp-ovl-2l",

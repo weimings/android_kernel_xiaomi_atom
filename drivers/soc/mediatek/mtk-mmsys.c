@@ -41,6 +41,12 @@ static const struct mtk_mmsys_driver_data mt6779_mmsys_driver_data = {
 	.clk_driver = "clk-mt6779-mm",
 };
 
+static const struct mtk_mmsys_driver_data mt6873_mmsys_driver_data = {
+	.clk_driver = "clk-mt6873-mm",
+	.routes = mt6873_mmsys_routing_table,
+	.num_routes = ARRAY_SIZE(mt6873_mmsys_routing_table),
+};
+
 static const struct mtk_mmsys_driver_data mt6795_mmsys_driver_data = {
 	.clk_driver = "clk-mt6795-mm",
 	.routes = mt8173_mmsys_routing_table,
@@ -191,9 +197,14 @@ void mtk_mmsys_ddp_connect(struct device *dev,
 	int i;
 
 	for (i = 0; i < mmsys->data->num_routes; i++)
-		if (cur == routes[i].from_comp && next == routes[i].to_comp)
+		if (cur == routes[i].from_comp && next == routes[i].to_comp) {
 			mtk_mmsys_update_bits(mmsys, routes[i].addr, routes[i].mask,
 					      routes[i].val, NULL);
+			dev_info(dev, "display route %u->%u reg=%04x mask=%08x val=%08x readback=%08x\n",
+				 cur, next, routes[i].addr, routes[i].mask,
+				 routes[i].val,
+				 readl(mmsys->regs + routes[i].addr));
+		}
 
 	if (mmsys->data->vsync_len)
 		mtk_mmsys_update_bits(mmsys, MT8188_VDO1_MIXER_VSYNC_LEN, GENMASK(31, 0),
@@ -461,6 +472,7 @@ static const struct of_device_id of_match_mtk_mmsys[] = {
 	{ .compatible = "mediatek,mt2701-mmsys", .data = &mt2701_mmsys_driver_data },
 	{ .compatible = "mediatek,mt2712-mmsys", .data = &mt2712_mmsys_driver_data },
 	{ .compatible = "mediatek,mt6779-mmsys", .data = &mt6779_mmsys_driver_data },
+	{ .compatible = "mediatek,mt6873-mmsys", .data = &mt6873_mmsys_driver_data },
 	{ .compatible = "mediatek,mt6795-mmsys", .data = &mt6795_mmsys_driver_data },
 	{ .compatible = "mediatek,mt6797-mmsys", .data = &mt6797_mmsys_driver_data },
 	{ .compatible = "mediatek,mt8167-mmsys", .data = &mt8167_mmsys_driver_data },
