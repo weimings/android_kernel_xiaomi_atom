@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only auto-Hibern8 validation; retain firmware PHY and power rails. */
+#include "mt6873-xiaomi-atom-ufs.dts"
+
+&ufs {
+	/delete-property/ mediatek,ufs-disable-ah8;
+};

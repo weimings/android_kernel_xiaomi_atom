@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6873-xiaomi-atom-ufs-ah8.dts"
+
+/ {
+	efuse: efuse@11c10000 {
+		compatible = "mediatek,mt6873-efuse", "mediatek,efuse";
+		reg = <0 0x11c10000 0 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		ufs_calibration: calibration@260 {
+			reg = <0x260 0x1c>;
+		};
+
+		ufs_revision: revision@7cc {
+			reg = <0x7cc 4>;
+		};
+	};
+
+	ufsphy: ufs-phy@11fa0000 {
+		compatible = "mediatek,mt6873-ufsphy";
+		reg = <0 0x11fa0000 0 0xc000>;
+		clocks = <&infracfg_ao INFRACFG_AO_UNIPRO_SYSCLK_CG>,
+			 <&infracfg_ao INFRACFG_AO_UFS_MP_SAP_BCLK_CG>;
+		clock-names = "unipro", "mp";
+		resets = <&infracfg_ao MT6873_INFRA_UFSPHY_RST>;
+		nvmem-cells = <&ufs_calibration>, <&ufs_revision>;
+		nvmem-cell-names = "calibration", "revision";
+		#phy-cells = <0>;
+	};
+};
+
+&ufs {
+	phys = <&ufsphy>;
+};

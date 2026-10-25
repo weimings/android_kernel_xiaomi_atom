@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Experimental RAM-only UFS bring-up. LK keeps the M-PHY initialized. */
+#include "mt6873-xiaomi-atom.dts"
+#include <dt-bindings/reset/mediatek,mt6873-resets.h>
+
+/ {
+	ufs: ufs@11270000 {
+		compatible = "mediatek,mt6873-ufshci";
+		reg = <0 0x11270000 0 0x2300>;
+		interrupts = <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao INFRACFG_AO_UFS_CG>,
+			 <&infracfg_ao INFRACFG_AO_UNIPRO_SYSCLK_CG>,
+			 <&infracfg_ao INFRACFG_AO_UNIPRO_TICK_CG>,
+			 <&infracfg_ao INFRACFG_AO_UFS_MP_SAP_BCLK_CG>,
+			 <&infracfg_ao INFRACFG_AO_UFS_TICK_CG>,
+			 <&infracfg_ao INFRACFG_AO_UFS_AXI_CG>;
+		clock-names = "ufs", "unipro", "unipro_tick", "mp", "ufs_tick", "axi";
+		freq-table-hz = <0 0>, <0 0>, <0 0>, <0 0>, <0 0>, <0 0>;
+		resets = <&infracfg_ao MT6873_INFRA_UFSHCI_RST>,
+			 <&infracfg_ao MT6873_INFRA_UNIPRO_RST>,
+			 <&infracfg_ao MT6873_INFRA_UFSCPT_RST>;
+		reset-names = "hci_rst", "unipro_rst", "crypto_rst";
+		vcc-supply = <&vemc>;
+		lanes-per-direction = <2>;
+		mediatek,ufs-disable-mcq;
+		mediatek,ufs-disable-ah8;
+	};
+};
+
+&{/pwrap@10026000/pmic/regulators} {
+	/* Original atom DTB maps UFS VCC to VEMC, not the VUFS LDO. */
+	vemc: ldo_vemc_1 {
+		regulator-name = "vemc";
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3000000>;
+		regulator-enable-ramp-delay = <240>;
+	};
+};
+
+&infracfg_ao {
+	#reset-cells = <1>;
+};

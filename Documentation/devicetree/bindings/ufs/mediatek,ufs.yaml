@@ -13,6 +13,7 @@ maintainers:
 properties:
   compatible:
     enum:
+      - mediatek,mt6873-ufshci
       - mediatek,mt8183-ufshci
       - mediatek,mt8192-ufshci
       - mediatek,mt8195-ufshci
@@ -31,7 +32,21 @@ properties:
   reg:
     maxItems: 1
 
+  resets:
+    minItems: 1
+    maxItems: 4
+
+  reset-names:
+    minItems: 1
+    maxItems: 4
+    items:
+      enum: [hci_rst, unipro_rst, crypto_rst, mphy_rst]
+
   vcc-supply: true
+
+  mediatek,ufs-disable-ah8:
+    type: boolean
+    description: Disable automatic hibernation during initial link bring-up.
 
   mediatek,ufs-disable-mcq:
     $ref: /schemas/types.yaml#/definitions/flag
@@ -41,7 +56,6 @@ required:
   - compatible
   - clocks
   - clock-names
-  - phys
   - reg
   - vcc-supply
 
@@ -49,6 +63,31 @@ unevaluatedProperties: false
 
 allOf:
   - $ref: ufs-common.yaml
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6873-ufshci
+    then:
+      description: |
+        Initial MT6873 support retains the bootloader-initialized M-PHY.
+        Its UniPro and M-PHY bus clocks are managed by the host.
+      properties:
+        clocks:
+          minItems: 6
+          maxItems: 6
+        clock-names:
+          items:
+            - const: ufs
+            - const: unipro
+            - const: unipro_tick
+            - const: mp
+            - const: ufs_tick
+            - const: axi
+    else:
+      required:
+        - phys
 
   - if:
       properties:
@@ -71,12 +110,20 @@ allOf:
             - const: ufs_tx_symbol
             - const: ufs_mem_sub
     else:
-      properties:
-        clocks:
-          maxItems: 1
-        clock-names:
-          items:
-            - const: ufs
+      if:
+        properties:
+          compatible:
+            contains:
+              enum:
+                - mediatek,mt8183-ufshci
+                - mediatek,mt8192-ufshci
+      then:
+        properties:
+          clocks:
+            maxItems: 1
+          clock-names:
+            items:
+              - const: ufs
 
 examples:
   - |

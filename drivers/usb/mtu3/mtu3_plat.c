@@ -236,6 +236,7 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
 	clks[3].id = "dma_ck";
 	clks[4].id = "xhci_ck";
 	clks[5].id = "frmcnt_ck";
+	clks[6].id = "bus_ck";
 	ret = devm_clk_bulk_get_optional(dev, BULK_CLKS_CNT, clks);
 	if (ret)
 		return ret;

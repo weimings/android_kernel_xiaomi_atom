@@ -78,6 +78,7 @@ properties:
       - items:
           - enum:
               - mediatek,mt2712-tphy
+              - mediatek,mt6873-tphy
               - mediatek,mt6893-tphy
               - mediatek,mt7629-tphy
               - mediatek,mt7981-tphy
@@ -158,6 +159,10 @@ patternProperties:
         description:
           Uses both clocks if the clock of analog and digital phys are
           separated, otherwise uses "ref" clock only if needed.
+
+      vdda-supply:
+        description:
+          Analog supply for the USB2 PHY on MT6873.
 
       clock-names:
         minItems: 1

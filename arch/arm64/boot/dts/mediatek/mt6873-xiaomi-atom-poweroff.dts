@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only shutdown candidate; no storage controller enabled. */
+#include "mt6873-xiaomi-atom.dts"
+
+&pmic {
+	system-power-controller;
+};

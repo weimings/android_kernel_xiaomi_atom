@@ -18,6 +18,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 
 #include "phy-mtk-io.h"
 
@@ -111,6 +112,9 @@
 
 #define U3P_U2PHYDTM1		0x06C
 #define P2C_RG_UART_EN			BIT(16)
+#define P2C_FORCE_VBUSVALID		BIT(13)
+#define P2C_FORCE_SESSEND		BIT(12)
+#define P2C_FORCE_AVALID		BIT(10)
 #define P2C_FORCE_IDDIG		BIT(9)
 #define P2C_RG_VBUSVALID		BIT(5)
 #define P2C_RG_SESSEND			BIT(4)
@@ -283,6 +287,8 @@ enum mtk_phy_version {
  * @sw_efuse_supported:       Switches off eFuse auto-load from PHY and applies values
  *                            read from different nvmem (usually different eFuse array)
  *                            that is pointed at in the device tree node for this PHY
+ * @u2_shared_vusb10:         U2 uses the shared U3 analog supply control on MT6873
+ * @u2_force_vbus:            Drive VBUS/session validity in software on MT6873
  * @slew_ref_clock_mhz:         Default reference clock (in MHz) for slew rate calibration
  * @slew_rate_coefficient:    Coefficient for slew rate calibration
  * @version:                  PHY IP Version
@@ -291,6 +297,8 @@ struct mtk_phy_pdata {
 	bool avoid_rx_sen_degradation;
 	bool sw_pll_48m_to_26m;
 	bool sw_efuse_supported;
+	bool u2_shared_vusb10;
+	bool u2_force_vbus;
 	u8 slew_ref_clock_mhz;
 	u8 slew_rate_coefficient;
 	enum mtk_phy_version version;
@@ -311,6 +319,7 @@ struct u3phy_banks {
 
 struct mtk_phy_instance {
 	struct phy *phy;
+	struct regulator *vdda;
 	void __iomem *port_base;
 	union {
 		struct u2phy_banks u2_banks;
@@ -825,6 +834,10 @@ static void u2_phy_instance_init(struct mtk_tphy *tphy,
 	void __iomem *com = u2_banks->com;
 	u32 index = instance->index;
 
+	/* MT6873's U2 PHY shares this analog control with its U3 PHY. */
+	if (tphy->pdata->u2_shared_vusb10)
+		mtk_phy_set_bits(instance->port_base + 0xb04, BIT(29));
+
 	/* switch to USB function, and enable usb pll */
 	mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_FORCE_UART_EN | P2C_FORCE_SUSPENDM);
 
@@ -877,6 +890,18 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
 
 	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
+	if (tphy->pdata->u2_force_vbus) {
+		/* The MT6873 vendor peripheral path drives validity in software. */
+		mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
+		mtk_phy_set_bits(com + U3P_U2PHYDTM1,
+				P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND | P2C_FORCE_AVALID);
+		dev_info(tphy->dev, "MT6873 U2 PHY: analog=%#x dtm1=%#x acr6=%#x\n",
+			 readl(instance->port_base + 0xb04),
+			 readl(com + U3P_U2PHYDTM1), readl(com + U3P_USBPHYACR6));
+		dev_info(tphy->dev, "MT6873 U2 PHY: acr0=%#x acr4=%#x dtm0=%#x\n",
+			 readl(com + U3P_USBPHYACR0), readl(com + U3P_U2PHYACR4),
+			 readl(com + U3P_U2PHYDTM0));
+	}
 
 	if (tphy->pdata->avoid_rx_sen_degradation && index) {
 		mtk_phy_set_bits(com + U3D_U2PHYDCR0, P2C_RG_SIF_U2PLL_FORCE_ON);
@@ -1367,9 +1392,15 @@ static int mtk_phy_init(struct phy *phy)
 	struct mtk_tphy *tphy = dev_get_drvdata(phy->dev.parent);
 	int ret;
 
+	if (instance->vdda) {
+		ret = regulator_enable(instance->vdda);
+		if (ret)
+			return ret;
+	}
+
 	ret = clk_bulk_prepare_enable(TPHY_CLKS_CNT, instance->clks);
 	if (ret)
-		return ret;
+		goto disable_vdda;
 
 	phy_efuse_set(instance);
 
@@ -1393,10 +1424,17 @@ static int mtk_phy_init(struct phy *phy)
 	default:
 		dev_err(tphy->dev, "incompatible PHY type\n");
 		clk_bulk_disable_unprepare(TPHY_CLKS_CNT, instance->clks);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto disable_vdda;
 	}
 
 	return 0;
+
+disable_vdda:
+	if (instance->vdda)
+		regulator_disable(instance->vdda);
+
+	return ret;
 }
 
 static int mtk_phy_power_on(struct phy *phy)
@@ -1431,12 +1469,16 @@ static int mtk_phy_exit(struct phy *phy)
 {
 	struct mtk_phy_instance *instance = phy_get_drvdata(phy);
 	struct mtk_tphy *tphy = dev_get_drvdata(phy->dev.parent);
+	int ret = 0;
 
 	if (instance->type == PHY_TYPE_USB2)
 		u2_phy_instance_exit(tphy, instance);
 
 	clk_bulk_disable_unprepare(TPHY_CLKS_CNT, instance->clks);
-	return 0;
+	if (instance->vdda)
+		ret = regulator_disable(instance->vdda);
+
+	return ret;
 }
 
 static int mtk_phy_set_mode(struct phy *phy, enum phy_mode mode, int submode)
@@ -1533,6 +1575,15 @@ static const struct mtk_phy_pdata tphy_v2_pdata = {
 	.version = MTK_PHY_V2,
 };
 
+static const struct mtk_phy_pdata mt6873_pdata = {
+	.sw_efuse_supported = true,
+	.u2_shared_vusb10 = true,
+	.u2_force_vbus = true,
+	.slew_ref_clock_mhz = 26,
+	.slew_rate_coefficient = 28,
+	.version = MTK_PHY_V2,
+};
+
 static const struct mtk_phy_pdata tphy_v3_pdata = {
 	.sw_efuse_supported = true,
 	.version = MTK_PHY_V3,
@@ -1552,6 +1603,7 @@ static const struct mtk_phy_pdata mt8195_pdata = {
 };
 
 static const struct of_device_id mtk_tphy_id_table[] = {
+	{ .compatible = "mediatek,mt6873-tphy", .data = &mt6873_pdata },
 	{ .compatible = "mediatek,mt2701-u3phy", .data = &tphy_v1_pdata },
 	{ .compatible = "mediatek,mt2712-u3phy", .data = &tphy_v2_pdata },
 	{ .compatible = "mediatek,mt8173-u3phy", .data = &mt8173_pdata },
@@ -1631,6 +1683,13 @@ static int mtk_tphy_probe(struct platform_device *pdev)
 		}
 
 		subdev = &phy->dev;
+		if (of_property_present(child_np, "vdda-supply")) {
+			instance->vdda = devm_regulator_get_optional(subdev, "vdda");
+			if (IS_ERR(instance->vdda))
+				return dev_err_probe(subdev, PTR_ERR(instance->vdda),
+						     "failed to get vdda supply\n");
+		}
+
 		retval = of_address_to_resource(child_np, 0, &res);
 		if (retval) {
 			dev_err(subdev, "failed to get address resource(id-%d)\n",

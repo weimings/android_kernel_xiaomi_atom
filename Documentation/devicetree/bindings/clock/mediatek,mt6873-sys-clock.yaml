@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/mediatek,mt6873-sys-clock.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6873 system clock controller
+
+maintainers:
+  - Linux MediaTek community <linux-mediatek@lists.infradead.org>
+
+description:
+  The MT6873 topckgen and infracfg_ao clock controllers. The initial
+  implementation exposes the PMIC wrapper, USB and UFS clocks, plus the
+  infracfg_ao set/clear reset controller.
+
+properties:
+  compatible:
+    items:
+      - enum:
+          - mediatek,mt6873-topckgen
+          - mediatek,mt6873-infracfg_ao
+          - mediatek,mt6873-apmixedsys
+      - const: syscon
+
+  reg:
+    maxItems: 1
+
+  '#clock-cells':
+    const: 1
+
+  '#reset-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - '#clock-cells'
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: mediatek,mt6873-infracfg_ao
+    then:
+      properties:
+        '#reset-cells': false
+
+additionalProperties: false
+
+examples:
+  - |
+    / {
+        #address-cells = <2>;
+        #size-cells = <2>;
+
+        topckgen: clock-controller@10000000 {
+            compatible = "mediatek,mt6873-topckgen", "syscon";
+            reg = <0 0x10000000 0 0x1000>;
+            #clock-cells = <1>;
+        };
+    };

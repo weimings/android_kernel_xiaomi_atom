@@ -23,6 +23,8 @@
 #include <linux/interrupt.h>
 #include <linux/smp.h>
 #include <linux/fs.h>
+#include <linux/io.h>
+#include <linux/of.h>
 #include <linux/panic_notifier.h>
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
@@ -278,6 +280,51 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+/*
+ * Stop the top reset generator watchdog if the MT6873 boot chain leaves it
+ * running. Linux has no MT6873 watchdog node yet. Do this once early fixmap
+ * and the unflattened device tree are available, and log its initial state
+ * so a disabled AP watchdog is not mistaken for the cause of a later reset.
+ * This atom/MT6873 bring-up workaround can be
+ * removed once the MT6873 watchdog is described in DT and managed by the
+ * mtk_wdt driver.
+ */
+#define ATOM_TOPRGU_BASE	0x10007000
+#define ATOM_WDT_MODE		0x00
+#define ATOM_WDT_STATUS		0x0c
+#define ATOM_WDT_MODE_EN	(1U << 0)
+#define ATOM_WDT_MODE_AUTO	(1U << 4)
+#define ATOM_WDT_MODE_KEY	0x22000000
+
+static void __init atom_disable_boot_wdt(void)
+{
+	void __iomem *base;
+	u32 mode;
+
+	/* The stock atom DTB identifies only the SoC at the root. */
+	if (!of_machine_is_compatible("xiaomi,atom") &&
+	    !of_machine_is_compatible("mediatek,MT6873"))
+		return;
+
+	base = early_ioremap(ATOM_TOPRGU_BASE, 0x1000);
+	if (!base) {
+		pr_warn("atom: cannot map bootloader watchdog\n");
+		return;
+	}
+
+	mode = readl(base + ATOM_WDT_MODE);
+	pr_info("atom: bootloader watchdog mode=%#x status=%#x\n",
+		mode, readl(base + ATOM_WDT_STATUS));
+	if (mode & ATOM_WDT_MODE_EN) {
+		writel((mode & ~(ATOM_WDT_MODE_EN | ATOM_WDT_MODE_AUTO)) |
+		       ATOM_WDT_MODE_KEY, base + ATOM_WDT_MODE);
+		pr_info("atom: stopped the bootloader watchdog, mode=%#x\n",
+			readl(base + ATOM_WDT_MODE));
+	}
+
+	early_iounmap(base, 0x1000);
+}
+
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_text, _etext, _edata, _end);
@@ -342,6 +389,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 		unflatten_device_tree();
 
 	bootmem_init();
+
+	atom_disable_boot_wdt();
 
 	kasan_init();
 

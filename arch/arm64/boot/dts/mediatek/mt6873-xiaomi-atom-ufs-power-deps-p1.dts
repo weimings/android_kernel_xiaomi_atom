@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Experimental regulator constraints; keep the base atom DTS unchanged. */
+#include "mt6873-xiaomi-atom-ufs-phy.dts"
+
+/*
+ * MT6359P regulator descriptors define these internal LDO source groups.
+ * Do not invent the board's external VSYS/battery source connections here.
+ */
+&pmic {
+	vs1-ldo1-supply = <&vs1_buck>;
+	vs1-ldo2-supply = <&vs1_buck>;
+	vs2-ldo1-supply = <&vs2_buck>;
+	vs2-ldo2-supply = <&vs2_buck>;
+};
+
+&{/pwrap@10026000/pmic/regulators} {
+	vs1_buck: buck_vs1 {
+		regulator-name = "vs1";
+	};
+
+	vs2_buck: buck_vs2 {
+		regulator-name = "vs2";
+	};
+
+	/* Both outputs are enabled on the board and observed by UFS diagnostics. */
+	ldo_va12 {
+		regulator-name = "va12";
+		regulator-always-on;
+	};
+
+	/* Preserve VUFS without assigning it to the unresolved VCCQ wiring. */
+	ldo_vufs {
+		regulator-name = "vufs";
+		regulator-always-on;
+	};
+
+	va09: ldo_va09 {
+		regulator-name = "va09";
+	};
+};
+
+&u2phy {
+	vdda-supply = <&va09>;
+};
+
+/* USB_TOP is an additional MT6873 controller bus clock, required at runtime. */
+&usb {
+	clocks = <&infracfg_ao INFRACFG_AO_SSUSB_CG>,
+		 <&infracfg_ao INFRACFG_AO_SSUSB_XHCI_CG>,
+		 <&topckgen TOP_MUX_USB_TOP>;
+	clock-names = "sys_ck", "ref_ck", "bus_ck";
+};

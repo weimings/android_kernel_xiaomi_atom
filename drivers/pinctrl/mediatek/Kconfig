@@ -176,6 +176,14 @@ config PINCTRL_MT6858
 	  Say yes here to support pin controller and gpio driver
 	  on the MediaTek MT6858 SoC.
 
+config PINCTRL_MT6873
+	bool "MediaTek MT6873 pin control"
+	depends on OF
+	depends on ARM64 || COMPILE_TEST
+	select PINCTRL_MTK_PARIS
+	help
+	  Support the MT6873 GPIO and EINT controller.
+
 config PINCTRL_MT6878
 	tristate "MediaTek MT6878 pin control"
 	depends on OF

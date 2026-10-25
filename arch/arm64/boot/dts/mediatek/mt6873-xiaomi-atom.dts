@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/dts-v1/;
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/mt6873-clk.h>
+#include <dt-bindings/phy/phy.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+
+/ {
+	model = "Xiaomi Redmi 10X 5G";
+	compatible = "xiaomi,atom", "mediatek,MT6873";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	i2c6: i2c@11f01000 {
+		compatible = "mediatek,mt6873-i2c";
+		reg = <0 0x11f01000 0 0x1000>, <0 0x10217580 0 0x80>;
+		interrupts = <GIC_SPI 118 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_n 1>, <&infracfg_ao 0x81>;
+		clock-names = "main", "dma";
+		assigned-clocks = <&topckgen TOP_MUX_I2C>;
+		assigned-clock-parents = <&topckgen TOP_MAINPLL_D4_D8>;
+		/* The v2 driver programs CLOCK_DIV; there is no fixed /3 here. */
+		clock-div = <1>;
+		clock-frequency = <100000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c6_pins>;
+		status = "disabled";
+	};
+
+	imp_iic_wrap_n: clock-controller@11f02000 {
+		compatible = "mediatek,mt8192-imp_iic_wrap_n";
+		reg = <0 0x11f02000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+		/*
+		 * No earlycon here: LK may leave the UART clock gated when its
+		 * printk-to-UART setting is off, and an earlycon write would
+		 * then touch an unclocked block.  The 8250_mtk driver enables
+		 * the UART bus gate before registering the real console.
+		 */
+		bootargs = "console=ttyS0,921600n8 keep_bootcon loglevel=8 \
+ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
+	};
+
+	aliases {
+		serial0 = &apuart0;
+		ovl0 = &disp_ovl0;
+		ovl-2l0 = &disp_ovl0_2l;
+		rdma0 = &disp_rdma0;
+		dsi0 = &dsi0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			enable-method = "psci";
+			reg = <0x000>;
+		};
+
+		cpu1: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			enable-method = "psci";
+			reg = <0x100>;
+		};
+
+		cpu2: cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			enable-method = "psci";
+			reg = <0x200>;
+		};
+
+		cpu3: cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			enable-method = "psci";
+			reg = <0x300>;
+		};
+
+		cpu4: cpu@400 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			enable-method = "psci";
+			reg = <0x400>;
+		};
+
+		cpu5: cpu@500 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			enable-method = "psci";
+			reg = <0x500>;
+		};
+
+		cpu6: cpu@600 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			enable-method = "psci";
+			reg = <0x600>;
+		};
+
+		cpu7: cpu@700 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a76";
+			enable-method = "psci";
+			reg = <0x700>;
+		};
+
+		/* Cluster membership matches both the r6 DTS and the live FDT. */
+		cpu-map {
+			cluster0 {
+				core0 {
+					cpu = <&cpu0>;
+				};
+				core1 {
+					cpu = <&cpu1>;
+				};
+				core2 {
+					cpu = <&cpu2>;
+				};
+				core3 {
+					cpu = <&cpu3>;
+				};
+			};
+
+			cluster1 {
+				core0 {
+					cpu = <&cpu4>;
+				};
+				core1 {
+					cpu = <&cpu5>;
+				};
+				core2 {
+					cpu = <&cpu6>;
+				};
+				core3 {
+					cpu = <&cpu7>;
+				};
+			};
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		/*
+		 * Initial bring-up uses the same low DRAM window as U-Boot.
+		 * Full 6 GiB needs LK's dynamic secure/firmware reservations,
+		 * not just a snapshot of the fixed reserved-memory nodes.
+		 */
+		reg = <0 0x40000000 0 0x2f000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		/* The other firmware allocations are above this DRAM window. */
+		atf@4ce00000 {
+			reg = <0 0x4ce00000 0 0x200000>;
+			no-map;
+		};
+
+		aee@4d000000 {
+			reg = <0 0x4d000000 0 0x10000>;
+			no-map;
+		};
+
+		ramoops@4d010000 {
+			compatible = "ramoops";
+			reg = <0 0x4d010000 0 0xe0000>;
+			no-map;
+			console-size = <0x40000>;
+			pmsg-size = <0x10000>;
+			record-size = <0x1000>;
+			ftrace-size = <0x1000>;
+		};
+
+		minirdump@4d0f0000 {
+			reg = <0 0x4d0f0000 0 0x10000>;
+			no-map;
+		};
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_PPI 14 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_PPI 11 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_PPI 10 IRQ_TYPE_LEVEL_HIGH>;
+		/* Confirmed by both r6's MT6873 DTS and the live atom FDT. */
+		clock-frequency = <13000000>;
+	};
+
+	/* The 26 MHz baud source and UART resources match r6 and the live FDT. */
+	clk26m: clk26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+	};
+
+	apuart0: serial@11002000 {
+		compatible = "mediatek,mt6577-uart";
+		reg = <0 0x11002000 0 0x1000>;
+		interrupts = <GIC_SPI 109 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk26m>, <&infracfg_ao INFRACFG_AO_UART0_CG>;
+		clock-names = "baud", "bus";
+	};
+
+	topckgen: clock-controller@10000000 {
+		compatible = "mediatek,mt6873-topckgen", "syscon";
+		reg = <0 0x10000000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	infracfg_ao: clock-controller@10001000 {
+		compatible = "mediatek,mt6873-infracfg_ao", "syscon";
+		reg = <0 0x10001000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	apmixed: clock-controller@1000c000 {
+		compatible = "mediatek,mt6873-apmixedsys", "syscon";
+		reg = <0 0x1000c000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	usb: usb@11201000 {
+		compatible = "mediatek,mt6873-mtu3", "mediatek,mtu3";
+		reg = <0 0x11201000 0 0x2e00>, <0 0x11203e00 0 0x100>;
+		reg-names = "mac", "ippc";
+		interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "device";
+		clocks = <&infracfg_ao INFRACFG_AO_SSUSB_CG>,
+			 <&infracfg_ao INFRACFG_AO_SSUSB_XHCI_CG>;
+		clock-names = "sys_ck", "ref_ck";
+		phys = <&u2phy PHY_TYPE_USB2>;
+		vusb33-supply = <&vusb>;
+		dr_mode = "peripheral";
+		maximum-speed = "high-speed";
+	};
+
+	tphy: t-phy {
+		compatible = "mediatek,mt6873-tphy", "mediatek,generic-tphy-v2";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		u2phy: usb-phy@11e40000 {
+			reg = <0 0x11e40000 0 0xc00>;
+			clocks = <&clk26m>;
+			clock-names = "ref";
+			#phy-cells = <1>;
+			mediatek,intr = <30>;
+			mediatek,discth = <7>;
+			mediatek,eye-vrt = <2>;
+			mediatek,eye-term = <2>;
+		};
+	};
+
+	pio: pinctrl@10005000 {
+		compatible = "mediatek,mt6873-pinctrl";
+		reg = <0 0x10005000 0 0x1000>,
+		      <0 0x11c20000 0 0x1000>,
+		      <0 0x11d10000 0 0x1000>,
+		      <0 0x11d30000 0 0x1000>,
+		      <0 0x11d40000 0 0x1000>,
+		      <0 0x11e20000 0 0x1000>,
+		      <0 0x11e70000 0 0x1000>,
+		      <0 0x11ea0000 0 0x1000>,
+		      <0 0x11f20000 0 0x1000>,
+		      <0 0x11f30000 0 0x1000>,
+		      <0 0x1000b000 0 0x1000>;
+		reg-names = "gpio", "iocfg_rm", "iocfg_bm", "iocfg_bl",
+			    "iocfg_br", "iocfg_lm", "iocfg_lb", "iocfg_rt",
+			    "iocfg_lt", "iocfg_tl", "eint";
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&pio 0 0 212>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	/* MT6873 main display pipeline, with register locations from the stock FDT. */
+	dispsys_config: syscon@14000000 {
+		compatible = "mediatek,mt6873-mmsys", "syscon";
+		reg = <0 0x14000000 0 0x1000>;
+		#clock-cells = <1>;
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			port@0 {
+				reg = <0>;
+				mmsys_out: endpoint {
+					remote-endpoint = <&ovl0_in>;
+				};
+			};
+		};
+	};
+
+	disp_mutex0: mutex@14001000 {
+		compatible = "mediatek,mt6873-disp-mutex";
+		reg = <0 0x14001000 0 0x1000>;
+		interrupts = <GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&dispsys_config MM_DISP_MUTEX0>;
+	};
+
+	disp_ovl0: ovl@14005000 {
+		compatible = "mediatek,mt6873-disp-ovl";
+		reg = <0 0x14005000 0 0x1000>;
+		interrupts = <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&dispsys_config MM_DISP_OVL0>;
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			port@0 {
+				reg = <0>;
+				ovl0_in: endpoint {
+					remote-endpoint = <&mmsys_out>;
+				};
+			};
+			port@1 {
+				reg = <1>;
+				ovl0_out: endpoint {
+					remote-endpoint = <&rdma0_in>;
+				};
+			};
+		};
+	};
+
+	disp_ovl0_2l: ovl-2l@14006000 {
+		compatible = "mediatek,mt6873-disp-ovl-2l";
+		reg = <0 0x14006000 0 0x1000>;
+		interrupts = <GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&dispsys_config MM_DISP_OVL0_2L>;
+	};
+
+	disp_rdma0: rdma@14007000 {
+		compatible = "mediatek,mt6873-disp-rdma";
+		reg = <0 0x14007000 0 0x1000>;
+		interrupts = <GIC_SPI 256 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&dispsys_config MM_DISP_RDMA0>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				rdma0_in: endpoint {
+					remote-endpoint = <&ovl0_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				rdma0_out: endpoint {
+					remote-endpoint = <&dsi0_in>;
+				};
+			};
+		};
+	};
+
+	disp_color0: color@14009000 {
+		compatible = "mediatek,mt8173-disp-color";
+		reg = <0 0x14009000 0 0x1000>;
+		clocks = <&dispsys_config MM_DISP_COLOR0>;
+	};
+
+	disp_ccorr0: ccorr@1400a000 {
+		compatible = "mediatek,mt8183-disp-ccorr";
+		reg = <0 0x1400a000 0 0x1000>;
+		clocks = <&dispsys_config MM_DISP_CCORR0>;
+	};
+
+	disp_aal0: aal@1400b000 {
+		compatible = "mediatek,mt8173-disp-aal";
+		reg = <0 0x1400b000 0 0x1000>;
+		clocks = <&dispsys_config MM_DISP_AAL0>;
+	};
+
+	disp_gamma0: gamma@1400c000 {
+		compatible = "mediatek,mt8173-disp-gamma";
+		reg = <0 0x1400c000 0 0x1000>;
+		clocks = <&dispsys_config MM_DISP_GAMMA0>;
+	};
+
+	disp_dither0: dither@1400e000 {
+		compatible = "mediatek,mt8167-disp-dither";
+		reg = <0 0x1400e000 0 0x1000>;
+		clocks = <&dispsys_config MM_DISP_DITHER0>;
+	};
+
+	dsi0: dsi@14010000 {
+		compatible = "mediatek,mt6873-dsi";
+		reg = <0 0x14010000 0 0x1000>;
+		interrupts = <GIC_SPI 265 IRQ_TYPE_LEVEL_HIGH>;
+		/* Vendor panel params carry data_rate = 1098 for this panel;
+		 * deriving it from the pixel clock yields 1075.
+		 */
+		mediatek,data-rate-mbps = <1098>;
+		clocks = <&dispsys_config MM_DSI0>,
+			 <&dispsys_config MM_DSI_DSI0>,
+			 <&mipi_tx_config0>;
+		clock-names = "engine", "digital", "hs";
+		phys = <&mipi_tx_config0>;
+		phy-names = "dphy";
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		panel@0 {
+			compatible = "samsung,s6e8fc01-atom";
+			reg = <0>;
+			vibr-supply = <&mt6359_vibr_ldo_reg>;
+			pm-enable-gpios = <&pio 29 0>;
+			reset-gpios = <&pio 42 0>;
+			port {
+				panel_in: endpoint {
+					remote-endpoint = <&dsi0_out>;
+				};
+			};
+		};
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				dsi0_in: endpoint {
+					remote-endpoint = <&rdma0_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				dsi0_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+		};
+	};
+
+	mipi_tx_config0: dsi-phy@11e50000 {
+		compatible = "mediatek,mt6873-mipi-tx", "mediatek,mt8183-mipi-tx";
+		reg = <0 0x11e50000 0 0x1000>;
+		clocks = <&clk26m>;
+		#clock-cells = <0>;
+		#phy-cells = <0>;
+		clock-output-names = "mipi_tx0_pll";
+	};
+
+	pwrap: pwrap@10026000 {
+		compatible = "mediatek,mt6873-pwrap";
+		reg = <0 0x10026000 0 0x1000>;
+		reg-names = "pwrap";
+		interrupts = <GIC_SPI 220 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao INFRACFG_AO_PMIC_CG_AP>,
+			 <&infracfg_ao INFRACFG_AO_PMIC_CG_TMR>;
+		clock-names = "spi", "wrap";
+
+		pmic: pmic {
+			compatible = "mediatek,mt6359";
+			interrupt-parent = <&pio>;
+			interrupts = <214 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+
+			keys {
+				compatible = "mediatek,mt6359-keys";
+				/* Preserve LK's STRUP_CON12[15:13] = 0b101. */
+				power-off-time-sec = <2>;
+				mediatek,long-press-mode = <1>;
+
+				power {
+					linux,keycodes = <KEY_POWER>;
+				};
+			};
+
+			regulators {
+				compatible = "mediatek,mt6359-regulator";
+
+				mt6359_vibr_ldo_reg: ldo_vibr {
+					regulator-name = "vibr";
+					regulator-min-microvolt = <1200000>;
+					regulator-max-microvolt = <3300000>;
+				};
+
+				vusb: ldo_vusb {
+					regulator-name = "vusb";
+					regulator-min-microvolt = <3000000>;
+					regulator-max-microvolt = <3000000>;
+					regulator-enable-ramp-delay = <960>;
+				};
+			};
+
+		};
+	};
+
+	gic: interrupt-controller@c000000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <3>;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		#redistributor-regions = <1>;
+		interrupt-controller;
+		reg = <0x0 0x0c000000 0x0 0x40000>,
+		      <0x0 0x0c040000 0x0 0x200000>;
+		interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+	};
+};
+
+&pio {
+	i2c6_pins: i2c6-pins-0 {
+		bus-pins {
+			pinmux = <(MTK_PIN_NO(200) | 1)>,
+				 <(MTK_PIN_NO(201) | 1)>;
+			input-enable;
+		};
+	};
+};
+

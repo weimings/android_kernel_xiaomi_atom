@@ -52,6 +52,10 @@ properties:
   interrupts:
     maxItems: 1
 
+  system-power-controller:
+    type: boolean
+    description: Use the MT6359P PWRHOLD control for board power-off.
+
   interrupt-controller: true
 
   "#interrupt-cells":

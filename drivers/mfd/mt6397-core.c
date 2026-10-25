@@ -5,12 +5,14 @@
  */
 
 #include <linux/interrupt.h>
+#include <linux/delay.h>
 #include <linux/ioport.h>
 #include <linux/irqdomain.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/reboot.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/mt6323/core.h>
 #include <linux/mfd/mt6328/core.h>
@@ -349,6 +351,21 @@ static const struct chip_data mt6397_core = {
 	.irq_init = mt6397_irq_init,
 };
 
+/* MT6359P board power-off, matching the downstream PMIC_POWER_HOLD(0). */
+static int mt6359p_power_off(struct sys_off_data *data)
+{
+	struct mt6397_chip *pmic = data->cb_data;
+	int ret;
+
+	dev_emerg(pmic->dev, "atom-poweroff: clearing PPCCTL0 PWRHOLD\n");
+	ret = regmap_update_bits(pmic->regmap, 0xa08, BIT(0), 0);
+	if (ret)
+		dev_err(pmic->dev, "PWRHOLD clear failed: %d\n", ret);
+	mdelay(1000);
+	dev_err(pmic->dev, "PWRHOLD did not remove power\n");
+	return NOTIFY_DONE;
+}
+
 static int mt6397_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -391,6 +408,21 @@ static int mt6397_probe(struct platform_device *pdev)
 	ret = pmic_core->irq_init(pmic);
 	if (ret)
 		return ret;
+
+	if (pmic->chip_id == MT6359_CHIP_ID &&
+	    of_property_read_bool(pdev->dev.of_node, "system-power-controller")) {
+		ret = regmap_read(pmic->regmap, 0x8, &id);
+		if (ret)
+			return ret;
+		if (id != 0x5930)
+			return -ENODEV;
+		/* Prefer the verified PMIC path over firmware SYSTEM_OFF. */
+		ret = devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF,
+				SYS_OFF_PRIO_FIRMWARE + 1, mt6359p_power_off, pmic);
+		if (ret)
+			return ret;
+		dev_info(&pdev->dev, "MT6359P PWRHOLD power-off registered\n");
+	}
 
 	ret = devm_mfd_add_devices(&pdev->dev, PLATFORM_DEVID_NONE,
 				   pmic_core->cells, pmic_core->cell_size,

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt2712-evb.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6755-evb.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6779-evb.dtb
@@ -188,3 +189,12 @@ DTC_FLAGS_mt7988a-bananapi-bpi-r4-2g5 := -@
 DTC_FLAGS_mt7988a-bananapi-bpi-r4-pro-4e := -@
 DTC_FLAGS_mt7988a-bananapi-bpi-r4-pro-8x := -@
 DTC_FLAGS_mt8395-radxa-nio-12l := -@
+
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-ah8.dtb
+
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-poweroff.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-phy.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-power-deps-p1.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-fullmem.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ovl-bg-test.dtb

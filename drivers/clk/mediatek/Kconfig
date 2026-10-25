@@ -261,6 +261,13 @@ config COMMON_CLK_MT6779_MMSYS
 	help
 	  This driver supports MediaTek MT6779 mmsys clocks.
 
+config COMMON_CLK_MT6873_MMSYS
+	tristate "Clock driver for MediaTek MT6873 mmsys"
+	depends on COMMON_CLK_MT6873
+	default COMMON_CLK_MT6873
+	help
+	  This driver supports the MT6873 MMSYS display clock gates.
+
 config COMMON_CLK_MT6779_IMGSYS
 	tristate "Clock driver for MediaTek MT6779 imgsys"
 	depends on COMMON_CLK_MT6779
@@ -825,6 +832,15 @@ config COMMON_CLK_MT8188_WPESYS
 	default COMMON_CLK_MT8188_IMGSYS
 	help
 	  This driver supports MediaTek MT8188 Warp Engine clocks.
+
+config COMMON_CLK_MT6873
+	tristate "Clock driver for MediaTek MT6873"
+	depends on ARM64 || COMPILE_TEST
+	select COMMON_CLK_MEDIATEK
+	default ARM64 && ARCH_MEDIATEK
+	help
+	  This driver supports the MT6873 topckgen and infracfg clocks
+	  required by the PMIC wrapper and USB, and the USB PLLs.
 
 config COMMON_CLK_MT8192
 	tristate "Clock driver for MediaTek MT8192"

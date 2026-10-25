@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _DT_BINDINGS_CLK_MT6873_H
+#define _DT_BINDINGS_CLK_MT6873_H
+
+/* IDs follow the MT6873 vendor binding used by the stock atom DTB. */
+#define TOP_MUX_AXI			1
+#define TOP_MAINPLL_D4_D2		73
+#define TOP_MAINPLL_D7_D2		85
+#define TOP_MUX_PWRAP_ULPOSC		37
+#define TOP_MUX_UFS			55
+#define TOP_MAINPLL_D4_D4		74
+#define TOP_MAINPLL_D4_D8		75
+#define TOP_MAINPLL_D5_D2		78
+#define TOP_MAINPLL_D6_D2		82
+#define TOP_UNIVPLL_D4_D4		92
+#define TOP_MSDCPLL_D2			129
+#define TOP_MUX_USB_TOP			43
+#define TOP_MUX_SSUSB_XHCI		44
+#define TOP_MUX_I2C			45
+#define TOP_UNIVPLL_D5_D2		95
+#define TOP_UNIVPLL_D5_D4		96
+#define TOP_UNIVPLL_D6_D4		100
+#define TOP_ULPOSC			131
+#define TOP_OSC_D4			133
+#define TOP_OSC_D8			134
+#define TOP_OSC_D10			135
+#define TOP_OSC_D16			136
+
+/* INFRACFG_AO */
+#define INFRACFG_AO_PMIC_CG_TMR	1
+#define INFRACFG_AO_PMIC_CG_AP	2
+#define INFRACFG_AO_I2C0_CG	12
+#define INFRACFG_AO_UART0_CG	22
+#define INFRACFG_AO_SSUSB_CG	57
+#define INFRACFG_AO_UNIPRO_SYSCLK_CG	66
+#define INFRACFG_AO_UNIPRO_TICK_CG	67
+#define INFRACFG_AO_UFS_MP_SAP_BCLK_CG	68
+#define INFRACFG_AO_UFS_CG		83
+#define INFRACFG_AO_UFS_TICK_CG		85
+#define INFRACFG_AO_SSUSB_XHCI_CG	86
+#define INFRACFG_AO_UFS_AXI_CG		92
+#define INFRACFG_AO_AP_DMA_CG		129
+#define INFRACFG_AO_AP_DMA_PSEUDO_CG	128
+
+#define APMIXED_MAINPLL			1
+#define APMIXED_MSDCPLL			3
+#define APMIXED_UNIVPLL		2
+#define APMIXED_USBPLL		12
+#define APMIXED_NR_CLK		13
+
+/* MMSYS_CONFIG gates from the MT6873 vendor clock binding. */
+#define MM_DISP_MUTEX0		1
+#define MM_DISP_CONFIG		2
+#define MM_DISP_OVL0		3
+#define MM_DISP_RDMA0		4
+#define MM_DISP_OVL0_2L		5
+#define MM_DISP_RSZ0		8
+#define MM_DISP_AAL0		9
+#define MM_DISP_CCORR0		10
+#define MM_DISP_DITHER0	11
+#define MM_DISP_GAMMA0		13
+#define MM_DISP_POSTMASK0	14
+#define MM_DSI0			16
+#define MM_DISP_COLOR0		17
+#define MM_DSI_DSI0		33
+#define MM_26MHZ		36
+#define MM_NR_CLK		38
+
+#endif /* _DT_BINDINGS_CLK_MT6873_H */

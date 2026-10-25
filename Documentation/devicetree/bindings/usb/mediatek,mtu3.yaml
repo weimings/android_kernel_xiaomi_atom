@@ -22,6 +22,7 @@ properties:
     items:
       - enum:
           - mediatek,mt2712-mtu3
+          - mediatek,mt6873-mtu3
           - mediatek,mt8173-mtu3
           - mediatek,mt8183-mtu3
           - mediatek,mt8186-mtu3
@@ -52,6 +53,7 @@ properties:
       - description: optional, wakeup interrupt used to support runtime PM
 
   interrupt-names:
+    minItems: 1
     items:
       - const: device
       - const: wakeup
@@ -65,7 +67,7 @@ properties:
     items:
       - description: Controller clock used by normal mode
       - description: Reference clock used by low power mode etc
-      - description: Mcu bus clock for register access
+      - description: MCU register-access bus clock or MT6873 USB_TOP bus clock
       - description: DMA bus clock for data transfer
       - description: DRD controller clock
       - description: Frame count clock
@@ -75,7 +77,7 @@ properties:
     items:
       - const: sys_ck  # required, others are optional
       - const: ref_ck
-      - const: mcu_ck
+      - enum: [mcu_ck, bus_ck]
       - const: dma_ck
       - const: xhci_ck
       - const: frmcnt_ck

@@ -13,6 +13,7 @@
 #include <linux/mfd/mt6357/registers.h>
 #include <linux/mfd/mt6358/registers.h>
 #include <linux/mfd/mt6359/registers.h>
+#include <linux/mfd/mt6359p/registers.h>
 #include <linux/mfd/mt6397/core.h>
 #include <linux/mfd/mt6397/registers.h>
 #include <linux/module.h>
@@ -134,6 +135,19 @@ static const struct mtk_pmic_regs mt6359_regs = {
 	.key_release_irq = true,
 };
 
+/* MT6359P moved long-press reset to STRUP_CON12; no home-key reset. */
+static const struct mtk_pmic_regs mt6359p_regs = {
+	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
+		MTK_PMIC_KEYS_REGS(MT6359_TOPSTATUS,
+				   0x2, MT6359_PSC_TOP_INT_CON0, 0x5, BIT(13)),
+	.keys_regs[MTK_PMIC_HOMEKEY_INDEX] =
+		MTK_PMIC_KEYS_REGS(MT6359_TOPSTATUS,
+				   0x8, MT6359_PSC_TOP_INT_CON0, 0xa, 0),
+	.pmic_rst_reg = MT6359P_STRUP_CON12,
+	.rst_lprst_mask = GENMASK(15, 14),
+	.key_release_irq = true,
+};
+
 struct mtk_pmic_keys_info {
 	struct mtk_pmic_keys *keys;
 	const struct mtk_pmic_keys_regs *regs;
@@ -183,6 +197,10 @@ static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
 
 	switch (long_press_mode) {
 	case LP_TWOKEY:
+		if (!kregs_home->rst_en_mask) {
+			dev_warn(keys->dev, "two-key reset unsupported; keeping firmware configuration\n");
+			return;
+		}
 		value |= kregs_home->rst_en_mask;
 		fallthrough;
 
@@ -324,7 +342,7 @@ MODULE_DEVICE_TABLE(of, of_mtk_pmic_keys_match_tbl);
 
 static int mtk_pmic_keys_probe(struct platform_device *pdev)
 {
-	int error, index = 0;
+	int error, hw_ver, index = 0;
 	unsigned int keycount;
 	struct mt6397_chip *pmic_chip = dev_get_drvdata(pdev->dev.parent);
 	struct device_node *node = pdev->dev.of_node;
@@ -343,6 +361,13 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
 	keys->dev = &pdev->dev;
 	keys->regmap = pmic_chip->regmap;
 	mtk_pmic_regs = of_id->data;
+	if (mtk_pmic_regs == &mt6359_regs) {
+		error = regmap_read(keys->regmap, MT6359P_HWCID, &hw_ver);
+		if (error)
+			return error;
+		if (hw_ver >= MT6359P_CHIP_VER)
+			mtk_pmic_regs = &mt6359p_regs;
+	}
 
 	keys->input_dev = input_dev = devm_input_allocate_device(keys->dev);
 	if (!input_dev) {

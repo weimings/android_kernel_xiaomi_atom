@@ -659,8 +659,15 @@ static void mtu3_regs_init(struct mtu3 *mtu)
 
 	/* U2/U3 detected by HW */
 	mtu3_writel(mbase, U3D_DEVICE_CONF, 0);
-	/* vbus detected by HW */
-	mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	/* MT6873 uses software VBUS validity, as in its vendor HAL. */
+	if (of_device_is_compatible(mtu->dev->of_node, "mediatek,mt6873-mtu3")) {
+		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+		dev_info(mtu->dev, "MT6873 software VBUS: misc=%#x\n",
+			 mtu3_readl(mbase, U3D_MISC_CTRL));
+	} else {
+		/* vbus detected by HW */
+		mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	}
 	/* use new QMU format when HW version >= 0x1003 */
 	if (mtu->gen2cp)
 		mtu3_writel(mbase, U3D_QFCR, ~0x0);

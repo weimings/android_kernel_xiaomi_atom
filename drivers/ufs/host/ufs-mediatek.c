@@ -49,6 +49,7 @@ static const struct ufs_dev_quirk ufs_mtk_dev_fixups[] = {
 };
 
 static const struct of_device_id ufs_mtk_of_match[] = {
+	{ .compatible = "mediatek,mt6873-ufshci" },
 	{ .compatible = "mediatek,mt8183-ufshci" },
 	{ .compatible = "mediatek,mt8195-ufshci" },
 	{},
@@ -200,7 +201,7 @@ static void ufs_mtk_crypto_enable(struct ufs_hba *hba)
 	}
 }
 
-static void ufs_mtk_host_reset(struct ufs_hba *hba)
+static int ufs_mtk_host_reset(struct ufs_hba *hba)
 {
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
 	struct arm_smccc_res res;
@@ -220,6 +221,12 @@ static void ufs_mtk_host_reset(struct ufs_hba *hba)
 	/* restore mphy setting aftre mphy reset */
 	if (host->mphy_reset)
 		ufs_mtk_mphy_ctrl(UFS_MPHY_RESTORE, res);
+
+	if (host->mphy && of_device_is_compatible(hba->dev->of_node,
+						"mediatek,mt6873-ufshci"))
+		return phy_reset(host->mphy);
+
+	return 0;
 }
 
 static void ufs_mtk_init_reset_control(struct ufs_hba *hba,
@@ -252,13 +259,16 @@ static int ufs_mtk_hce_enable_notify(struct ufs_hba *hba,
 				     enum ufs_notify_change_status status)
 {
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+	int ret;
 
 	if (status == PRE_CHANGE) {
 		if (host->unipro_lpm) {
 			hba->vps->hba_enable_delay_us = 0;
 		} else {
 			hba->vps->hba_enable_delay_us = 600;
-			ufs_mtk_host_reset(hba);
+			ret = ufs_mtk_host_reset(hba);
+			if (ret)
+				return ret;
 		}
 
 		if (hba->caps & UFSHCD_CAP_CRYPTO)
@@ -337,6 +347,19 @@ static int ufs_mtk_bind_mphy(struct ufs_hba *hba)
 	return err;
 }
 
+static void ufs_mtk_notify_ref_clk(struct ufs_hba *hba, bool on,
+				 enum ufs_notify_change_status stage,
+				 struct arm_smccc_res *res)
+{
+	if (of_device_is_compatible(hba->dev->of_node, "mediatek,mt6873-ufshci")) {
+		/* MT6873 firmware uses command 4, before on and after off. */
+		if ((on && stage == PRE_CHANGE) || (!on && stage == POST_CHANGE))
+			arm_smccc_smc(MTK_SIP_UFS_CONTROL, 4, on, 0, 0, 0, 0, 0, res);
+		return;
+	}
+	ufs_mtk_ref_clk_notify(on, stage, *res);
+}
+
 static int ufs_mtk_setup_ref_clk(struct ufs_hba *hba, bool on)
 {
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
@@ -347,7 +370,7 @@ static int ufs_mtk_setup_ref_clk(struct ufs_hba *hba, bool on)
 	if (host->ref_clk_enabled == on)
 		return 0;
 
-	ufs_mtk_ref_clk_notify(on, PRE_CHANGE, res);
+	ufs_mtk_notify_ref_clk(hba, on, PRE_CHANGE, &res);
 
 	if (on) {
 		ufshcd_writel(hba, REFCLK_REQUEST, REG_UFS_REFCLK_CTRL);
@@ -378,7 +401,7 @@ static int ufs_mtk_setup_ref_clk(struct ufs_hba *hba, bool on)
 	 * set ref_clk_enabled directly.(keep DIFN disable, keep resource)
 	 */
 	if (on)
-		ufs_mtk_ref_clk_notify(false, POST_CHANGE, res);
+		ufs_mtk_notify_ref_clk(hba, false, POST_CHANGE, &res);
 	else
 		host->ref_clk_enabled = false;
 
@@ -389,7 +412,7 @@ out:
 	if (on)
 		ufshcd_delay_us(host->ref_clk_ungating_wait_us, 10);
 
-	ufs_mtk_ref_clk_notify(on, POST_CHANGE, res);
+	ufs_mtk_notify_ref_clk(hba, on, POST_CHANGE, &res);
 
 	return 0;
 }
@@ -752,9 +775,14 @@ static void ufs_mtk_scale_perf(struct ufs_hba *hba, bool scale_up)
 static void ufs_mtk_pwr_ctrl(struct ufs_hba *hba, bool on)
 {
 	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
+	bool mt6873 = of_device_is_compatible(hba->dev->of_node,
+					     "mediatek,mt6873-ufshci");
 
 	if (on) {
-		phy_power_on(host->mphy);
+		if (mt6873)
+			ufs_mtk_mphy_power_on(hba, true);
+		else
+			phy_power_on(host->mphy);
 		ufs_mtk_setup_ref_clk(hba, on);
 		if (!ufshcd_is_clkscaling_supported(hba))
 			ufs_mtk_scale_perf(hba, on);
@@ -762,7 +790,10 @@ static void ufs_mtk_pwr_ctrl(struct ufs_hba *hba, bool on)
 		if (!ufshcd_is_clkscaling_supported(hba))
 			ufs_mtk_scale_perf(hba, on);
 		ufs_mtk_setup_ref_clk(hba, on);
-		phy_power_off(host->mphy);
+		if (mt6873)
+			ufs_mtk_mphy_power_on(hba, false);
+		else
+			phy_power_off(host->mphy);
 	}
 }
 
@@ -1275,21 +1306,14 @@ static int ufs_mtk_init(struct ufs_hba *hba)
 	if (host->mphy_reset)
 		ufs_mtk_mphy_ctrl(UFS_MPHY_BACKUP, res);
 
-	/* Enable runtime autosuspend */
-	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
-
-	/* Enable clock-gating */
-	hba->caps |= UFSHCD_CAP_CLK_GATING;
-
-	/* Enable inline encryption */
-	hba->caps |= UFSHCD_CAP_CRYPTO;
-
-	/* Enable WriteBooster */
-	hba->caps |= UFSHCD_CAP_WB_EN;
-
-	/* Enable clk scaling*/
-	hba->caps |= UFSHCD_CAP_CLK_SCALING;
-	host->clk_scale_up = true; /* default is max freq */
+	/* MT6873 runtime PM skips unsupported firmware SRAM power control. */
+	if (of_device_is_compatible(dev->of_node, "mediatek,mt6873-ufshci")) {
+		hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_RPM_AUTOSUSPEND;
+	} else {
+		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND | UFSHCD_CAP_CLK_GATING |
+			     UFSHCD_CAP_CRYPTO | UFSHCD_CAP_WB_EN | UFSHCD_CAP_CLK_SCALING;
+		host->clk_scale_up = true;
+	}
 
 	/* Set runtime pm delay to replace default */
 	shost->rpm_autosuspend_delay = MTK_RPM_AUTOSUSPEND_DELAY_MS;
@@ -1475,6 +1499,10 @@ static int ufs_mtk_pre_pwr_change(struct ufs_hba *hba,
 				__func__, ret);
 		}
 	}
+
+	/* MT6873's UniPro 1.6 does not implement PA_TXHSADAPTTYPE. */
+	if (of_device_is_compatible(hba->dev->of_node, "mediatek,mt6873-ufshci"))
+		return ret;
 
 	/* if already configured to the requested pwr_mode, skip adapt */
 	if (dev_req_params->gear_rx == hba->pwr_info.gear_rx &&
@@ -1790,6 +1818,10 @@ static void ufs_mtk_vsx_set_lpm(struct ufs_hba *hba, bool lpm)
 {
 	struct arm_smccc_res res;
 
+	/* This operation was added after the MT6873 firmware ABI. */
+	if (of_device_is_compatible(hba->dev->of_node, "mediatek,mt6873-ufshci"))
+		return;
+
 	ufs_mtk_device_pwr_ctrl(!lpm,
 				(unsigned long)hba->dev_info.wspecversion,
 				res);
@@ -1864,7 +1896,10 @@ static int ufs_mtk_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	if (ufshcd_is_link_off(hba))
 		ufs_mtk_device_reset_ctrl(0, res);
 
-	ufs_mtk_sram_pwr_ctrl(false, res);
+	/* MT6873 firmware does not implement the UFS SRAM power command. */
+	if (!of_device_is_compatible(hba->dev->of_node,
+				     "mediatek,mt6873-ufshci"))
+		ufs_mtk_sram_pwr_ctrl(false, res);
 
 	/* Release pm_qos/clk if in scale-up mode during suspend */
 	if (ufshcd_is_clkscaling_supported(hba) && (host->clk_scale_up)) {
@@ -1895,7 +1930,10 @@ static int ufs_mtk_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	if (hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL)
 		ufs_mtk_dev_vreg_set_lpm(hba, false);
 
-	ufs_mtk_sram_pwr_ctrl(true, res);
+	/* MT6873 firmware does not implement the UFS SRAM power command. */
+	if (!of_device_is_compatible(hba->dev->of_node,
+				     "mediatek,mt6873-ufshci"))
+		ufs_mtk_sram_pwr_ctrl(true, res);
 
 	err = ufs_mtk_mphy_power_on(hba, true);
 	if (err)
@@ -2481,6 +2519,11 @@ skip_phy:
 	ufs_mtk_dev_vreg_set_lpm(hba, false);
 
 out:
+	if (err && phy_dev) {
+		pm_runtime_put_noidle(phy_dev);
+		pm_runtime_disable(phy_dev);
+		pm_runtime_set_suspended(phy_dev);
+	}
 	of_node_put(phy_node);
 	of_node_put(reset_node);
 	return err;
@@ -2590,11 +2633,64 @@ static const struct dev_pm_ops ufs_mtk_pm_ops = {
 	.complete	 = ufshcd_resume_complete,
 };
 
+/* Read the vendor hardware state without sending a UIC command or exiting AH8. */
+static ssize_t mtk_link_probe_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	u32 probe;
+	int ret;
+
+	down(&hba->host_sem);
+	if (hba->shutting_down || hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		goto out_unlock;
+
+	ufshcd_hold(hba);
+	ufs_mtk_dbg_sel(hba);
+	probe = ufshcd_readl(hba, REG_UFS_PROBE);
+	ufshcd_release(hba);
+	pm_runtime_put(dev);
+	ret = sysfs_emit(buf, "probe=0x%08x link=%u\n", probe, probe >> 28);
+
+out_unlock:
+	up(&hba->host_sem);
+	return ret;
+}
+static DEVICE_ATTR_RO(mtk_link_probe);
+
+static umode_t ufs_mtk_attr_is_visible(struct kobject *kobj,
+				     struct attribute *attr, int index)
+{
+	struct device *dev = kobj_to_dev(kobj);
+
+	/* This register layout is verified on the legacy MT6873 controller. */
+	return of_device_is_compatible(dev->of_node, "mediatek,mt6873-ufshci") ?
+		attr->mode : 0;
+}
+
+static struct attribute *ufs_mtk_attrs[] = {
+	&dev_attr_mtk_link_probe.attr,
+	NULL,
+};
+
+static const struct attribute_group ufs_mtk_group = {
+	.attrs = ufs_mtk_attrs,
+	.is_visible = ufs_mtk_attr_is_visible,
+};
+__ATTRIBUTE_GROUPS(ufs_mtk);
+
 static struct platform_driver ufs_mtk_pltform = {
 	.probe      = ufs_mtk_probe,
 	.remove = ufs_mtk_remove,
 	.driver = {
 		.name   = "ufshcd-mtk",
+		.dev_groups = ufs_mtk_groups,
 		.pm     = pm_ptr(&ufs_mtk_pm_ops),
 		.of_match_table = ufs_mtk_of_match,
 	},

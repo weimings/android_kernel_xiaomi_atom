@@ -1,0 +1,17 @@
+What:           /sys/bus/platform/devices/.../mtk_link_probe
+Date:           October 2026
+Contact:        Linux MediaTek community <linux-mediatek@lists.infradead.org>
+Description:
+                Read-only MT6873 UFS hardware link state observation. Returns
+                "probe=0xXXXXXXXX link=N", where probe is the vendor debug
+                register selected with debug selector 0x20 and link is bits
+                31:28: 0 disabled, 1 down, 2 up, 3 Hibern8, 4 lost, 5 config.
+                The sample is instantaneous and may change immediately.
+
+                Reading acquires the host semaphore, resumes runtime power
+                and holds controller clocks while sampling; runtime resume
+                can affect the observed state. With runtime PM and clock
+                gating disabled it does not send a UIC command or force an
+                automatic Hibern8 exit. Returns EBUSY while shutting down or
+                when the controller is not operational. Present on MT6873
+                only; other MediaTek generations have different layouts.

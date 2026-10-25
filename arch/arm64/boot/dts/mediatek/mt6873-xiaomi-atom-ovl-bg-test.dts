@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only diagnostic: bypass the framebuffer layer and output OVL red BG. */
+#include "mt6873-xiaomi-atom-fullmem.dts"
+
+&disp_ovl0 {
+	mediatek,debug-background-color = <0xffff0000>;
+};

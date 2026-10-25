@@ -9,6 +9,8 @@
 #define MT6359P_CHIP_VER 0x5930
 
 /* PMIC Registers */
+#define MT6359P_STRUP_CON12                   0xa12
+
 #define MT6359P_HWCID                         0x8
 #define MT6359P_TOP_TRAP                      0x50
 #define MT6359P_TOP_TMA_KEY                   0x3a8

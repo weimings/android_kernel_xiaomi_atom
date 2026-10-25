@@ -28,6 +28,7 @@ properties:
           - enum:
               - mediatek,mt8195-ufsphy
           - const: mediatek,mt8183-ufsphy
+      - const: mediatek,mt6873-ufsphy
       - const: mediatek,mt8183-ufsphy
 
   reg:
@@ -43,6 +44,19 @@ properties:
       - const: unipro
       - const: mp
 
+  resets:
+    maxItems: 1
+
+  nvmem-cells:
+    items:
+      - description: Seven UFS calibration words.
+      - description: Silicon revision analog correction word.
+
+  nvmem-cell-names:
+    items:
+      - const: calibration
+      - const: revision
+
   "#phy-cells":
     const: 0
 
@@ -52,6 +66,23 @@ required:
   - "#phy-cells"
   - clocks
   - clock-names
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6873-ufsphy
+    then:
+      required:
+        - resets
+        - nvmem-cells
+        - nvmem-cell-names
+    else:
+      properties:
+        resets: false
+        nvmem-cells: false
+        nvmem-cell-names: false
 
 additionalProperties: false
 
