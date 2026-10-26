@@ -150,6 +150,8 @@ struct edt_ft5x06_ts_data {
 
 struct edt_i2c_chip_data {
 	int  max_support_points;
+	int vcc_min_uv;
+	int vcc_max_uv;
 };
 
 static const struct regmap_config edt_ft5x06_i2c_regmap_config = {
@@ -341,7 +343,8 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
 					       x, y, true);
 	}
 
-	input_mt_report_pointer_emulation(tsdata->input, true);
+	/* Drop contacts omitted from this controller report. */
+	input_mt_sync_frame(tsdata->input);
 	input_sync(tsdata->input);
 
 out:
@@ -1110,7 +1113,8 @@ static void edt_ft5x06_disable_regulators(void *arg)
 	struct edt_ft5x06_ts_data *data = arg;
 
 	regulator_disable(data->vcc);
-	regulator_disable(data->iovcc);
+	if (data->iovcc)
+		regulator_disable(data->iovcc);
 }
 
 static int edt_ft5x06_ts_probe(struct i2c_client *client)
@@ -1162,20 +1166,34 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	if (IS_ERR(tsdata->vcc))
 		return dev_err_probe(&client->dev, PTR_ERR(tsdata->vcc),
 				     "failed to request regulator\n");
-
-	tsdata->iovcc = devm_regulator_get(&client->dev, "iovcc");
-	if (IS_ERR(tsdata->iovcc)) {
-		error = PTR_ERR(tsdata->iovcc);
-		if (error != -EPROBE_DEFER)
-			dev_err(&client->dev,
-				"failed to request iovcc regulator: %d\n", error);
-		return error;
+	if (chip_data->vcc_min_uv && chip_data->vcc_max_uv) {
+		error = regulator_set_voltage(tsdata->vcc, chip_data->vcc_min_uv,
+					      chip_data->vcc_max_uv);
+		if (error)
+			return dev_err_probe(&client->dev, error,
+					     "failed to set vcc voltage\n");
 	}
 
-	error = regulator_enable(tsdata->iovcc);
-	if (error < 0) {
-		dev_err(&client->dev, "failed to enable iovcc: %d\n", error);
-		return error;
+	tsdata->iovcc = devm_regulator_get_optional(&client->dev, "iovcc");
+	if (IS_ERR(tsdata->iovcc)) {
+		error = PTR_ERR(tsdata->iovcc);
+		if (error == -ENODEV) {
+			tsdata->iovcc = NULL;
+		} else {
+			if (error != -EPROBE_DEFER)
+				dev_err(&client->dev,
+					"failed to request iovcc regulator: %d\n",
+					error);
+			return error;
+		}
+	}
+
+	if (tsdata->iovcc) {
+		error = regulator_enable(tsdata->iovcc);
+		if (error < 0) {
+			dev_err(&client->dev, "failed to enable iovcc: %d\n", error);
+			return error;
+		}
 	}
 
 	/* Delay enabling VCC for > 10us (T_ivd) after IOVCC */
@@ -1184,7 +1202,8 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	error = regulator_enable(tsdata->vcc);
 	if (error < 0) {
 		dev_err(&client->dev, "failed to enable vcc: %d\n", error);
-		regulator_disable(tsdata->iovcc);
+		if (tsdata->iovcc)
+			regulator_disable(tsdata->iovcc);
 		return error;
 	}
 
@@ -1302,7 +1321,7 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	touchscreen_parse_properties(input, true, &tsdata->prop);
 
 	error = input_mt_init_slots(input, tsdata->max_support_points,
-				    INPUT_MT_DIRECT);
+				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
 	if (error) {
 		dev_err(&client->dev, "Unable to init MT slots.\n");
 		return error;
@@ -1379,9 +1398,11 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
 	ret = regulator_disable(tsdata->vcc);
 	if (ret)
 		dev_warn(dev, "Failed to disable vcc\n");
-	ret = regulator_disable(tsdata->iovcc);
-	if (ret)
-		dev_warn(dev, "Failed to disable iovcc\n");
+	if (tsdata->iovcc) {
+		ret = regulator_disable(tsdata->iovcc);
+		if (ret)
+			dev_warn(dev, "Failed to disable iovcc\n");
+	}
 
 	return 0;
 }
@@ -1412,10 +1433,12 @@ static int edt_ft5x06_ts_resume(struct device *dev)
 		gpiod_set_value_cansleep(reset_gpio, 1);
 		usleep_range(5000, 6000);
 
-		ret = regulator_enable(tsdata->iovcc);
-		if (ret) {
-			dev_err(dev, "Failed to enable iovcc\n");
-			return ret;
+		if (tsdata->iovcc) {
+			ret = regulator_enable(tsdata->iovcc);
+			if (ret) {
+				dev_err(dev, "Failed to enable iovcc\n");
+				return ret;
+			}
 		}
 
 		/* Delay enabling VCC for > 10us (T_ivd) after IOVCC */
@@ -1424,7 +1447,8 @@ static int edt_ft5x06_ts_resume(struct device *dev)
 		ret = regulator_enable(tsdata->vcc);
 		if (ret) {
 			dev_err(dev, "Failed to enable vcc\n");
-			regulator_disable(tsdata->iovcc);
+			if (tsdata->iovcc)
+				regulator_disable(tsdata->iovcc);
 			return ret;
 		}
 
@@ -1460,7 +1484,9 @@ static const struct edt_i2c_chip_data edt_ft3518_data = {
 };
 
 static const struct edt_i2c_chip_data edt_ft5452_data = {
-	.max_support_points = 5,
+	.max_support_points = 10,
+	.vcc_min_uv = 2800000,
+	.vcc_max_uv = 3300000,
 };
 
 static const struct edt_i2c_chip_data edt_ft5506_data = {

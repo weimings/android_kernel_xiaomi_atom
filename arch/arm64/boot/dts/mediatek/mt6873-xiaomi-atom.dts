@@ -5,6 +5,7 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/clock/mt6873-clk.h>
+#include <dt-bindings/clock/mt8192-clk.h>
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/gpio/gpio.h>
@@ -16,6 +17,75 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 	interrupt-parent = <&gic>;
+
+	i2c0: i2c@11f00000 {
+		compatible = "mediatek,mt6875-i2c";
+		reg = <0 0x11f00000 0 0x1000>, <0 0x10217080 0 0x80>;
+		interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_n 0>, <&infracfg_ao 0x81>;
+		clock-names = "main", "dma";
+		assigned-clocks = <&topckgen TOP_MUX_I2C>;
+		assigned-clock-parents = <&topckgen TOP_MAINPLL_D4_D8>;
+		clock-div = <3>;
+		clock-frequency = <100000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c0_pins>;
+		status = "okay";
+
+		ft5452: touchscreen@38 {
+			compatible = "focaltech,ft5452";
+			reg = <0x38>;
+			interrupt-parent = <&pio>;
+			interrupts = <21 IRQ_TYPE_EDGE_FALLING>;
+			reset-gpios = <&pio 20 GPIO_ACTIVE_LOW>;
+			vcc-supply = <&vtp>;
+			touchscreen-size-x = <1080>;
+			touchscreen-size-y = <2400>;
+			status = "okay";
+		};
+	};
+
+	i2c5: i2c@11e00000 {
+		compatible = "mediatek,mt6875-i2c";
+		reg = <0 0x11e00000 0 0x1000>, <0 0x10217500 0 0x80>;
+		interrupts = <GIC_SPI 117 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_w CLK_IMP_IIC_WRAP_W_I2C5>,
+			 <&infracfg_ao 0x81>;
+		clock-names = "main", "dma";
+		assigned-clocks = <&topckgen TOP_MUX_I2C>;
+		assigned-clock-parents = <&topckgen TOP_MAINPLL_D4_D8>;
+		clock-div = <3>;
+		clock-frequency = <3400000>;
+		mediatek,use-push-pull;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c5_pins>;
+		status = "okay";
+
+		mt6360: pmic@34 {
+			compatible = "mediatek,mt6360";
+			reg = <0x34>;
+			interrupt-parent = <&pio>;
+			interrupts = <24 IRQ_TYPE_LEVEL_LOW>;
+			interrupt-names = "IRQB";
+			interrupt-controller;
+			#interrupt-cells = <1>;
+
+			regulator {
+				compatible = "mediatek,mt6360-regulator";
+				vtp: ldo2 {
+					regulator-name = "vtp";
+					/* FocalTech's stock driver requests 2.8-3.3 V. */
+					regulator-min-microvolt = <2800000>;
+					regulator-max-microvolt = <3300000>;
+					regulator-always-on;
+				};
+			};
+		};
+	};
 
 	i2c6: i2c@11f01000 {
 		compatible = "mediatek,mt6873-i2c";
@@ -38,6 +108,12 @@
 	imp_iic_wrap_n: clock-controller@11f02000 {
 		compatible = "mediatek,mt8192-imp_iic_wrap_n";
 		reg = <0 0x11f02000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	imp_iic_wrap_w: clock-controller@11e01000 {
+		compatible = "mediatek,mt8192-imp_iic_wrap_w";
+		reg = <0 0x11e01000 0 0x1000>;
 		#clock-cells = <1>;
 	};
 
@@ -514,6 +590,10 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 					regulator-max-microvolt = <3000000>;
 					regulator-enable-ramp-delay = <960>;
 				};
+
+				va09: ldo_va09 {
+					regulator-name = "va09";
+				};
 			};
 
 		};
@@ -532,7 +612,34 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 	};
 };
 
+&u2phy {
+	vdda-supply = <&va09>;
+};
+
+&usb {
+	clocks = <&infracfg_ao INFRACFG_AO_SSUSB_CG>,
+		 <&infracfg_ao INFRACFG_AO_SSUSB_XHCI_CG>,
+		 <&topckgen TOP_MUX_USB_TOP>;
+	clock-names = "sys_ck", "ref_ck", "bus_ck";
+};
+
 &pio {
+	i2c0_pins: i2c0-pins-0 {
+		bus-pins {
+			pinmux = <(MTK_PIN_NO(204) | 1)>,
+				 <(MTK_PIN_NO(205) | 1)>;
+			input-enable;
+		};
+	};
+
+	i2c5_pins: i2c5-pins-0 {
+		bus-pins {
+			pinmux = <(MTK_PIN_NO(202) | 1)>,
+				 <(MTK_PIN_NO(203) | 1)>;
+			input-enable;
+		};
+	};
+
 	i2c6_pins: i2c6-pins-0 {
 		bus-pins {
 			pinmux = <(MTK_PIN_NO(200) | 1)>,

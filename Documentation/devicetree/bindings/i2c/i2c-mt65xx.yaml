@@ -21,6 +21,7 @@ properties:
     oneOf:
       - const: mediatek,mt2712-i2c
       - const: mediatek,mt6873-i2c
+      - const: mediatek,mt6875-i2c
       - const: mediatek,mt6577-i2c
       - const: mediatek,mt6589-i2c
       - const: mediatek,mt7622-i2c

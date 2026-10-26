@@ -46,6 +46,7 @@
 #define I2C_FS_START_CON		0x1800
 #define I2C_TIME_CLR_VALUE		0x0000
 #define I2C_TIME_DEFAULT_VALUE		0x0003
+#define I2C_HS_SPEED			0x0080
 #define I2C_WRRD_TRANAC_VALUE		0x0002
 #define I2C_RD_TRANAC_VALUE		0x0001
 #define I2C_SCL_MIS_COMP_VALUE		0x0000
@@ -347,6 +348,13 @@ static const struct i2c_spec_values fast_mode_plus_spec = {
 	.min_su_dat_ns = 50 + I2C_FAST_MODE_PLUS_BUFFER,
 };
 
+static const struct i2c_spec_values high_speed_mode_spec = {
+	.min_low_ns = 160,
+	.min_su_sta_ns = 160,
+	.max_hd_dat_ns = 70,
+	.min_su_dat_ns = 10,
+};
+
 static const struct i2c_adapter_quirks mt6577_i2c_quirks = {
 	.flags = I2C_AQ_COMB_WRITE_THEN_READ,
 	.max_num_msgs = 1,
@@ -539,6 +547,23 @@ static const struct mtk_i2c_compatible mt6873_compat = {
 	.max_dma_support = 33,
 };
 
+/* Atom vendor I2C uses v2 registers, DMA v1 and 36-bit DMA; use the tested
+ * APDMA-sync path under a distinct MT6875 compatible.
+ */
+static const struct mtk_i2c_compatible mt6875_compat = {
+	.quirks = &mt8183_i2c_quirks,
+	.regs = mt_i2c_regs_v2,
+	.pmic_i2c = 0,
+	.dcm = 0,
+	.auto_restart = 1,
+	.aux_len_reg = 1,
+	.timing_adjust = 1,
+	.dma_sync = 1,
+	.ltiming_adjust = 1,
+	.apdma_sync = 1,
+	.max_dma_support = 36,
+};
+
 static const struct of_device_id mtk_i2c_of_match[] = {
 	{ .compatible = "mediatek,mt2712-i2c", .data = &mt2712_compat },
 	{ .compatible = "mediatek,mt6577-i2c", .data = &mt6577_compat },
@@ -553,6 +578,7 @@ static const struct of_device_id mtk_i2c_of_match[] = {
 	{ .compatible = "mediatek,mt8188-i2c", .data = &mt8188_compat },
 	{ .compatible = "mediatek,mt8192-i2c", .data = &mt8192_compat },
 	{ .compatible = "mediatek,mt6873-i2c", .data = &mt6873_compat },
+	{ .compatible = "mediatek,mt6875-i2c", .data = &mt6875_compat },
 	{}
 };
 MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
@@ -668,6 +694,8 @@ static const struct i2c_spec_values *mtk_i2c_get_spec(unsigned int speed)
 		return &standard_mode_spec;
 	else if (speed <= I2C_MAX_FAST_MODE_FREQ)
 		return &fast_mode_spec;
+	else if (speed > I2C_MAX_FAST_MODE_PLUS_FREQ)
+		return &high_speed_mode_spec;
 	else
 		return &fast_mode_plus_spec;
 }
@@ -774,6 +802,7 @@ static int mtk_i2c_check_ac_timing(struct mtk_i2c *i2c,
 	if (check_speed > I2C_MAX_FAST_MODE_PLUS_FREQ) {
 		if (i2c->dev_comp->ltiming_adjust) {
 			i2c->ac_timing.hs = I2C_TIME_DEFAULT_VALUE |
+				I2C_HS_SPEED |
 				(sample_cnt << 12) | (high_cnt << 8);
 			i2c->ac_timing.ltiming &= ~GENMASK(15, 9);
 			i2c->ac_timing.ltiming |= (sample_cnt << 12) |
@@ -937,6 +966,7 @@ static void mtk_i2c_set_speed(struct mtk_i2c *i2c, unsigned int parent_clk)
 				continue;
 
 			i2c->high_speed_reg = I2C_TIME_DEFAULT_VALUE |
+				I2C_HS_SPEED |
 					(sample_cnt << 12) | (step_cnt << 8);
 
 			if (i2c->dev_comp->ltiming_adjust)
