@@ -4,9 +4,11 @@
 #include <linux/clk.h>
 #include <linux/devfreq.h>
 #include <linux/devfreq_cooling.h>
+#include <linux/math64.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
+#include <linux/regulator/consumer.h>
 
 #include <drm/drm_print.h>
 
@@ -28,21 +30,81 @@ static void panfrost_devfreq_update_utilization(struct panfrost_devfreq *pfdevfr
 	pfdevfreq->time_last_update = now;
 }
 
+/*
+ * Reprogram the GPU PLL while the GPU is parked on the alternate parent.
+ *
+ * On MediaTek SoCs MFGPLL feeds the GPU through the MFG_PLL_SEL mux.  A
+ * direct clk_set_rate() on the PLL makes it lose lock for a short while, and
+ * any job running from that clock can then hang the job slot.  Switch the mux
+ * to the low, always-stable reference parent first, reprogram the PLL while
+ * nothing selects it, and only then switch back.
+ */
+static int panfrost_devfreq_set_rate_safe(struct panfrost_device *pfdev,
+					  unsigned long freq, unsigned long uv)
+{
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	unsigned long old_uv = pfdevfreq->current_voltage;
+	bool raise_uv = uv && uv > old_uv;
+	bool lower_uv = uv && uv < old_uv;
+	int err, restore_err;
+
+	if (raise_uv) {
+		err = regulator_set_voltage(pfdevfreq->reg, uv, uv);
+		if (err)
+			return err;
+		pfdevfreq->current_voltage = uv;
+	}
+
+	err = clk_set_parent(pfdev->clock, pfdevfreq->ref_clk);
+	if (err)
+		return err;
+
+	err = clk_set_rate(pfdevfreq->pll_clk, freq);
+
+	restore_err = clk_set_parent(pfdev->clock, pfdevfreq->pll_parent);
+	if (restore_err) {
+		DRM_DEV_ERROR(pfdev->base.dev,
+			      "Failed to restore GPU PLL parent (%d)\n",
+			      restore_err);
+		if (!err)
+			err = restore_err;
+	}
+
+	if (!err && lower_uv) {
+		restore_err = regulator_set_voltage(pfdevfreq->reg, uv, uv);
+		if (!restore_err)
+			pfdevfreq->current_voltage = uv;
+	}
+
+	return err;
+}
+
 static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
 				   u32 flags)
 {
 	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
 	struct dev_pm_opp *opp;
+	unsigned long uv;
 	int err;
 
 	opp = devfreq_recommended_opp(dev, freq, flags);
 	if (IS_ERR(opp))
 		return PTR_ERR(opp);
+	uv = dev_pm_opp_get_voltage(opp);
 	dev_pm_opp_put(opp);
 
-	err = dev_pm_opp_set_rate(dev, *freq);
+	/* Avoid reprogramming the PLL when the OPP did not change. */
+	if (*freq == pfdevfreq->current_frequency)
+		return 0;
+
+	if (pfdevfreq->safe_switch)
+		err = panfrost_devfreq_set_rate_safe(pfdev, *freq, uv);
+	else
+		err = dev_pm_opp_set_rate(dev, *freq);
+
 	if (!err)
-		pfdev->pfdevfreq.current_frequency = *freq;
+		pfdevfreq->current_frequency = *freq;
 
 	return err;
 }
@@ -91,6 +153,43 @@ static struct devfreq_dev_profile panfrost_devfreq_profile = {
 	.get_dev_status = panfrost_devfreq_get_dev_status,
 };
 
+/*
+ * Whole-GPU busy percentage since the previous read.  This is the same
+ * busy/idle accounting the simple_ondemand governor uses, exposed so that
+ * userspace can show GPU utilisation without attaching to a DRM client.
+ */
+static ssize_t gpu_busy_percentage_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	unsigned long irqflags;
+	s64 busy_time, idle_time, total_time;
+	unsigned int percentage;
+
+	spin_lock_irqsave(&pfdevfreq->lock, irqflags);
+	panfrost_devfreq_update_utilization(pfdevfreq);
+	busy_time = ktime_to_ns(pfdevfreq->busy_time);
+	idle_time = ktime_to_ns(pfdevfreq->idle_time);
+	panfrost_devfreq_reset(pfdevfreq);
+	spin_unlock_irqrestore(&pfdevfreq->lock, irqflags);
+
+	total_time = busy_time + idle_time;
+	percentage = total_time > 0 ? div_u64(busy_time * 100, total_time) : 0;
+
+	return sysfs_emit(buf, "%u\n", percentage);
+}
+static DEVICE_ATTR_RO(gpu_busy_percentage);
+
+static struct attribute *panfrost_devfreq_attrs[] = {
+	&dev_attr_gpu_busy_percentage.attr,
+	NULL,
+};
+
+static const struct attribute_group panfrost_devfreq_attr_group = {
+	.attrs = panfrost_devfreq_attrs,
+};
+
 static int panfrost_read_speedbin(struct device *dev)
 {
 	u32 val;
@@ -114,6 +213,41 @@ static int panfrost_read_speedbin(struct device *dev)
 	DRM_DEV_DEBUG(dev, "Using speed-bin = 0x%x\n", val);
 
 	return devm_pm_opp_set_supported_hw(dev, &val, 1);
+}
+
+static int panfrost_devfreq_init_safe_switch(struct panfrost_device *pfdev)
+{
+	struct device *dev = pfdev->base.dev;
+	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
+	int ret;
+
+	pfdevfreq->pll_clk = devm_clk_get_optional(dev, "core_pll");
+	if (IS_ERR(pfdevfreq->pll_clk))
+		return PTR_ERR(pfdevfreq->pll_clk);
+
+	pfdevfreq->ref_clk = devm_clk_get_optional(dev, "core_ref");
+	if (IS_ERR(pfdevfreq->ref_clk))
+		return PTR_ERR(pfdevfreq->ref_clk);
+
+	if (!pfdevfreq->pll_clk || !pfdevfreq->ref_clk)
+		return 0;
+
+	pfdevfreq->pll_parent = clk_get_parent(pfdev->clock);
+	if (!pfdevfreq->pll_parent) {
+		DRM_DEV_ERROR(dev, "GPU core clock has no PLL parent\n");
+		return -EINVAL;
+	}
+
+	pfdevfreq->reg = devm_regulator_get_optional(dev, "mali");
+	if (IS_ERR(pfdevfreq->reg)) {
+		ret = PTR_ERR(pfdevfreq->reg);
+		if (ret != -ENODEV)
+			return ret;
+		pfdevfreq->reg = NULL;
+	}
+
+	pfdevfreq->safe_switch = true;
+	return 0;
 }
 
 int panfrost_devfreq_init(struct panfrost_device *pfdev)
@@ -159,6 +293,10 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	}
 	pfdevfreq->opp_of_table_added = true;
 
+	ret = panfrost_devfreq_init_safe_switch(pfdev);
+	if (ret)
+		return ret;
+
 	spin_lock_init(&pfdevfreq->lock);
 
 	panfrost_devfreq_reset(pfdevfreq);
@@ -181,13 +319,35 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 
 	/*
 	 * Set the recommend OPP this will enable and configure the regulator
-	 * if any and will avoid a switch off by regulator_late_cleanup()
+	 * if any and will avoid a switch off by regulator_late_cleanup().
+	 *
+	 * When the safe switch is available the PLL is left at the rate the
+	 * firmware programmed: dev_pm_opp_set_opp() would push the rounded OPP
+	 * rate through the mux into the PLL, and we only ever want to touch the
+	 * PLL while the GPU is parked on the reference clock.
 	 */
-	ret = dev_pm_opp_set_opp(dev, opp);
-	dev_pm_opp_put(opp);
-	if (ret) {
-		DRM_DEV_ERROR(dev, "Couldn't set recommended OPP\n");
-		return ret;
+	if (pfdevfreq->safe_switch) {
+		pfdevfreq->current_voltage = dev_pm_opp_get_voltage(opp);
+		if (pfdevfreq->reg && pfdevfreq->current_voltage) {
+			ret = regulator_set_voltage(pfdevfreq->reg,
+						    pfdevfreq->current_voltage,
+						    pfdevfreq->current_voltage);
+			if (!ret)
+				ret = regulator_enable(pfdevfreq->reg);
+			if (ret) {
+				dev_pm_opp_put(opp);
+				DRM_DEV_ERROR(dev, "Couldn't set up GPU regulator\n");
+				return ret;
+			}
+		}
+		dev_pm_opp_put(opp);
+	} else {
+		ret = dev_pm_opp_set_opp(dev, opp);
+		dev_pm_opp_put(opp);
+		if (ret) {
+			DRM_DEV_ERROR(dev, "Couldn't set recommended OPP\n");
+			return ret;
+		}
 	}
 
 	/* Find the fastest defined rate  */
@@ -213,6 +373,10 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 		return PTR_ERR(devfreq);
 	}
 	pfdevfreq->devfreq = devfreq;
+
+	ret = devm_device_add_group(dev, &panfrost_devfreq_attr_group);
+	if (ret)
+		DRM_DEV_ERROR(dev, "Couldn't create GPU usage attributes\n");
 
 	cooling = devfreq_cooling_em_register(devfreq, NULL);
 	if (IS_ERR(cooling))

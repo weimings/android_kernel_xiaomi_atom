@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+config MTK_SSPM
+	tristate "MediaTek SSPM driver"
+	depends on MTK_TINYSYS_IPI
+	help
+	  MediaTek SSPM (secure system power manager) firmware interface.

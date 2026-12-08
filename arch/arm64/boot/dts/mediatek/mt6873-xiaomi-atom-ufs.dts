@@ -4,6 +4,12 @@
 #include <dt-bindings/reset/mediatek,mt6873-resets.h>
 
 / {
+	toprgu: watchdog@10007000 {
+		compatible = "mediatek,mt6873-wdt", "mediatek,mt6589-wdt";
+		reg = <0 0x10007000 0 0x100>;
+		#reset-cells = <1>;
+	};
+
 	ufs: ufs@11270000 {
 		compatible = "mediatek,mt6873-ufshci";
 		reg = <0 0x11270000 0 0x2300>;
@@ -18,8 +24,9 @@
 		freq-table-hz = <0 0>, <0 0>, <0 0>, <0 0>, <0 0>, <0 0>;
 		resets = <&infracfg_ao MT6873_INFRA_UFSHCI_RST>,
 			 <&infracfg_ao MT6873_INFRA_UNIPRO_RST>,
-			 <&infracfg_ao MT6873_INFRA_UFSCPT_RST>;
-		reset-names = "hci_rst", "unipro_rst", "crypto_rst";
+			 <&infracfg_ao MT6873_INFRA_UFSCPT_RST>,
+			 <&infracfg_ao MT6873_INFRA_UFSPHY_RST>;
+		reset-names = "hci_rst", "unipro_rst", "crypto_rst", "mphy_rst";
 		vcc-supply = <&vemc>;
 		lanes-per-direction = <2>;
 		mediatek,ufs-disable-mcq;

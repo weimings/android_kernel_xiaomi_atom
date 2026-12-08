@@ -26,6 +26,7 @@ properties:
       - mediatek,mt6735-power-controller
       - mediatek,mt6795-power-controller
       - mediatek,mt6858-power-controller
+      - mediatek,mt6873-gpu-power-controller
       - mediatek,mt6893-power-controller
       - mediatek,mt8167-power-controller
       - mediatek,mt8173-power-controller
@@ -135,6 +136,13 @@ $defs:
 
       domain-supply:
         description: domain regulator supply.
+
+      sram-supply:
+        description: SRAM regulator for the MT6873 GPU root domain.
+
+      mediatek,mfg-way:
+        $ref: /schemas/types.yaml#/definitions/phandle
+        description: MT6873 BCRMINFRA system controller for the GPU way control.
 
       mediatek,infracfg:
         $ref: /schemas/types.yaml#/definitions/phandle

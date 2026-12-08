@@ -556,11 +556,14 @@ int mtk_memif_set_format(struct mtk_base_afe *afe,
 		break;
 	}
 
-	mtk_regmap_update_bits(afe->regmap, memif->data->hd_reg,
-			       0x3, hd_audio, memif->data->hd_shift);
+	if (memif->data->hd_reg >= 0)
+		mtk_regmap_update_bits(afe->regmap, memif->data->hd_reg,
+				       0x3, hd_audio, memif->data->hd_shift);
 
-	mtk_regmap_update_bits(afe->regmap, memif->data->hd_align_reg,
-			       0x1, hd_align, memif->data->hd_align_mshift);
+	if (memif->data->hd_align_reg >= 0)
+		mtk_regmap_update_bits(afe->regmap, memif->data->hd_align_reg,
+				       0x1, hd_align,
+				       memif->data->hd_align_mshift);
 
 	return 0;
 }

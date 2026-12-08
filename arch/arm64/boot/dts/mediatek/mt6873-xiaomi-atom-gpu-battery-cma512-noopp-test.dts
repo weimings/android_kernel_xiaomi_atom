@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Single 512 MiB auto-address CMA with Panfrost kept at firmware 358 MHz. */
+#include "mt6873-xiaomi-atom-gpu-battery.dts"

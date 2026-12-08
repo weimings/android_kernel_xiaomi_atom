@@ -1271,9 +1271,16 @@ static int mtk_spi_probe(struct platform_device *pdev)
 	if (IS_ERR(mdata->spi_hclk))
 		return dev_err_probe(dev, PTR_ERR(mdata->spi_hclk), "failed to get hclk\n");
 
-	ret = clk_set_parent(mdata->sel_clk, mdata->parent_clk);
-	if (ret < 0)
-		return dev_err_probe(dev, ret, "failed to clk_set_parent\n");
+	/*
+	 * Bring-up probe support: when the vendor mux model is not available
+	 * yet, the DT can point sel-clk at the fixed parent clock and ask us
+	 * not to re-parent it.  The vendor bootloader leaves spi_sel on clk26m.
+	 */
+	if (!of_property_read_bool(dev->of_node, "mediatek,no-sel-clk")) {
+		ret = clk_set_parent(mdata->sel_clk, mdata->parent_clk);
+		if (ret < 0)
+			return dev_err_probe(dev, ret, "failed to clk_set_parent\n");
+	}
 
 	ret = clk_prepare_enable(mdata->spi_hclk);
 	if (ret < 0)

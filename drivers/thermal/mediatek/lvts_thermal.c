@@ -12,9 +12,11 @@
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
+#include <linux/mfd/syscon.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
 #include <linux/thermal.h>
 #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
@@ -160,6 +162,7 @@ struct lvts_data {
 	int gt_calib_bit_offset;
 	unsigned int def_calibration;
 	u16 msr_offset;
+	bool mcupm_thermal_init;
 };
 
 struct lvts_sensor {
@@ -189,6 +192,12 @@ struct lvts_domain {
 	struct clk *clk;
 	int num_lvts_ctrl;
 	void __iomem *base;
+	void __iomem *mcupm_mbox;
+	void __iomem *mcupm_set;
+	void __iomem *mcupm_clr;
+	void __iomem *mcupm_send_status;
+	void __iomem *mcupm_recv_status;
+	struct regmap *infra_regmap;
 	size_t calib_len;
 	u8 *calib;
 #ifdef CONFIG_DEBUG_FS
@@ -939,6 +948,41 @@ static int lvts_golden_temp_init(struct device *dev, u8 *calib,
 	return 0;
 }
 
+/* The MT6873 CPU LVTS MCU domain needs its golden temperature via MCUPM. */
+static int lvts_mcupm_thermal_init(struct device *dev,
+				   struct lvts_domain *lvts_td)
+{
+	/* THERMAL_IPI_LVTS_INIT_GRP1 in the MT6873 MCUPM protocol. */
+	u32 msg[] = { 6, golden_temp, 0, 0 };
+	u32 status, ack;
+	int i, ret;
+
+	ret = readl_poll_timeout(lvts_td->mcupm_send_status, status,
+				 !(status & BIT(0)), 100, 2000000);
+	if (ret)
+		return dev_err_probe(dev, ret, "MCUPM platform mailbox busy\n");
+
+	for (i = 0; i < ARRAY_SIZE(msg); i++)
+		writel(msg[i], lvts_td->mcupm_mbox + i * sizeof(u32));
+	wmb();
+	writel(BIT(0), lvts_td->mcupm_set);
+
+	ret = readl_poll_timeout(lvts_td->mcupm_recv_status, status,
+				 status & BIT(0), 100, 2000000);
+	if (ret)
+		return dev_err_probe(dev, ret, "MCUPM LVTS init IPI timeout\n");
+
+	ack = readl(lvts_td->mcupm_mbox + 20 * sizeof(u32));
+	writel(BIT(0), lvts_td->mcupm_clr);
+	if (ack)
+		return dev_err_probe(dev, -EIO,
+				     "MCUPM rejected LVTS init IPI: %u\n", ack);
+
+	dev_info(dev, "MCUPM accepted LVTS golden temperature %d C\n",
+		 golden_temp);
+	return 0;
+}
+
 static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
 					const struct lvts_data *lvts_data)
 {
@@ -1088,11 +1132,73 @@ static int lvts_domain_reset(struct device *dev, struct reset_control *reset)
 {
 	int ret;
 
+	if (!reset)
+		return 0;
+
 	ret = reset_control_assert(reset);
 	if (ret)
 		return ret;
 
 	return reset_control_deassert(reset);
+}
+
+/*
+ * MT6873 keeps both thermal controllers behind INFRA software resets that the
+ * bootloader can leave asserted.  The OEM thermal driver pulses them before it
+ * touches any LVTS register (lvts_tscpu_reset_thermal()), and an asserted reset
+ * makes the LVTS registers read back as zero.  There is no reset controller for
+ * MT6873 INFRACFG in the mainline tree, so drive the set/clear registers through
+ * the INFRA syscon instead.  Bits are write-one-to-set / write-one-to-clear, so
+ * only the relevant bit is written.
+ */
+#define MT6873_INFRA_RST0_SET	0x120
+#define MT6873_INFRA_RST0_CLR	0x124
+#define MT6873_INFRA_RST0_STA	0x128
+#define MT6873_INFRA_RST4_SET	0x730
+#define MT6873_INFRA_RST4_CLR	0x734
+#define MT6873_AP_THERM_RST	BIT(0)
+#define MT6873_MCU_THERM_RST	BIT(12)
+
+static int lvts_mt6873_thermal_reset(struct device *dev,
+				     struct lvts_domain *lvts_td)
+{
+	u32 rst0, rst4, sta0;
+	int ret;
+
+	ret = regmap_read(lvts_td->infra_regmap, MT6873_INFRA_RST0_SET, &rst0);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to read INFRA RST0\n");
+	ret = regmap_read(lvts_td->infra_regmap, MT6873_INFRA_RST4_SET, &rst4);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to read INFRA RST4\n");
+	dev_info(dev, "INFRA thermal reset before: RST0_SET=%#x RST4_SET=%#x\n",
+		 rst0, rst4);
+
+	ret = regmap_write(lvts_td->infra_regmap, MT6873_INFRA_RST0_SET,
+			   MT6873_AP_THERM_RST);
+	if (!ret)
+		ret = regmap_write(lvts_td->infra_regmap, MT6873_INFRA_RST4_SET,
+				   MT6873_MCU_THERM_RST);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to assert thermal reset\n");
+	udelay(10);
+
+	ret = regmap_write(lvts_td->infra_regmap, MT6873_INFRA_RST0_CLR,
+			   MT6873_AP_THERM_RST);
+	if (!ret)
+		ret = regmap_write(lvts_td->infra_regmap, MT6873_INFRA_RST4_CLR,
+				   MT6873_MCU_THERM_RST);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to release thermal reset\n");
+	udelay(10);
+
+	ret = regmap_read(lvts_td->infra_regmap, MT6873_INFRA_RST0_STA, &sta0);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to read INFRA RST0 status\n");
+	dev_info(dev, "INFRA thermal reset after: RST0_STA=%#x\n", sta0);
+
+	return 0;
 }
 
 /*
@@ -1117,6 +1223,14 @@ static int lvts_ctrl_connect(struct device *dev, struct lvts_ctrl *lvts_ctrl)
 	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
 	u32 id;
 
+	dev_info(dev, "controller before connect: base=%p MONCTL0=%#x ID=%#x CONFIG=%#x EDATA00=%#x MSR0=%#x CLK=%#x\n",
+		 lvts_ctrl->base,
+		 readl(LVTS_MONCTL0(lvts_ctrl->base)),
+		 readl(LVTS_ID(lvts_ctrl->base)),
+		 readl(LVTS_CONFIG(lvts_ctrl->base)),
+		 readl(LVTS_EDATA00(lvts_ctrl->base)),
+		 readl(LVTS_MSR0(lvts_ctrl->base)),
+		 readl(LVTS_CLKEN(lvts_ctrl->base)));
 	lvts_write_config(lvts_ctrl, lvts_data->conn_cmd, lvts_data->num_conn_cmd);
 
 	/*
@@ -1128,8 +1242,12 @@ static int lvts_ctrl_connect(struct device *dev, struct lvts_ctrl *lvts_ctrl)
 	 *   7	: thermal controller connection is valid
 	 */
 	id = readl(LVTS_ID(lvts_ctrl->base));
-	if (!(id & BIT(7)))
+	if (!(id & BIT(7))) {
+		dev_err(dev, "controller connection failed: base=%p ID=%#x CONFIG=%#x CLK=%#x\n",
+			lvts_ctrl->base, id, readl(LVTS_CONFIG(lvts_ctrl->base)),
+			readl(LVTS_CLKEN(lvts_ctrl->base)));
 		return -EIO;
+	}
 
 	return 0;
 }
@@ -1386,6 +1504,12 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
 		return ret;
 	}
 
+	if (lvts_data->mcupm_thermal_init) {
+		ret = lvts_mt6873_thermal_reset(dev, lvts_td);
+		if (ret)
+			return ret;
+	}
+
 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
 
 		lvts_ctrl = &lvts_td->lvts_ctrl[i];
@@ -1407,6 +1531,20 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
 			dev_dbg(dev, "Failed to enable LVTS clock");
 			return ret;
 		}
+		if (lvts_data->mcupm_thermal_init) {
+			u32 infra_status;
+
+			ret = regmap_read(lvts_td->infra_regmap, 0x90,
+					  &infra_status);
+			if (ret)
+				return dev_err_probe(dev, ret,
+						     "Failed to read INFRA clock status\n");
+			dev_info(dev, "INFRA thermal gate status=%#x (bit10 %s)\n",
+				 infra_status,
+				 infra_status & BIT(10) ? "gated" : "enabled");
+		}
+		/* Allow the LVTS controller clock to settle before device access. */
+		usleep_range(100, 200);
 
 		ret = lvts_ctrl_connect(dev, lvts_ctrl);
 		if (ret) {
@@ -1439,6 +1577,13 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
 		}
 	}
 
+	if (lvts_data->mcupm_thermal_init) {
+		ret = lvts_mcupm_thermal_init(dev, lvts_td);
+		if (ret)
+			dev_warn(dev, "MCUPM LVTS init IPI not confirmed: %d\n",
+				 ret);
+	}
+
 	return lvts_debugfs_init(dev, lvts_td);
 }
 
@@ -1461,6 +1606,8 @@ static int lvts_probe(struct platform_device *pdev)
 	lvts_td->clk = devm_clk_get_enabled(dev, NULL);
 	if (IS_ERR(lvts_td->clk))
 		return dev_err_probe(dev, PTR_ERR(lvts_td->clk), "Failed to retrieve clock\n");
+	dev_info(dev, "thermal clock rate=%lu Hz\n",
+		 clk_get_rate(lvts_td->clk));
 
 	res = platform_get_mem_or_io(pdev, 0);
 	if (!res)
@@ -1469,6 +1616,51 @@ static int lvts_probe(struct platform_device *pdev)
 	lvts_td->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(lvts_td->base))
 		return dev_err_probe(dev, PTR_ERR(lvts_td->base), "Failed to map io resource\n");
+
+	if (lvts_data->mcupm_thermal_init) {
+		lvts_td->infra_regmap = syscon_regmap_lookup_by_phandle(
+			dev->of_node, "mediatek,infracfg");
+		if (IS_ERR(lvts_td->infra_regmap))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->infra_regmap),
+					     "Failed to get INFRA syscon\n");
+
+		lvts_td->mcupm_mbox = devm_ioremap(dev,
+		platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcupm-mbox")->start,
+		0xa0);
+		if (IS_ERR(lvts_td->mcupm_mbox))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->mcupm_mbox),
+					     "Failed to map MCUPM mailbox\n");
+
+		lvts_td->mcupm_set = devm_ioremap(dev,
+		platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcupm-set")->start,
+		4);
+		if (IS_ERR(lvts_td->mcupm_set))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->mcupm_set),
+					     "Failed to map MCUPM set register\n");
+
+		lvts_td->mcupm_clr = devm_ioremap(dev,
+		platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcupm-clr")->start,
+		4);
+		if (IS_ERR(lvts_td->mcupm_clr))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->mcupm_clr),
+					     "Failed to map MCUPM clear register\n");
+
+		lvts_td->mcupm_send_status =
+			devm_ioremap(dev,
+		platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcupm-send")->start,
+		4);
+		if (IS_ERR(lvts_td->mcupm_send_status))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->mcupm_send_status),
+					     "Failed to map MCUPM send status\n");
+
+		lvts_td->mcupm_recv_status =
+			devm_ioremap(dev,
+		platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcupm-recv")->start,
+		4);
+		if (IS_ERR(lvts_td->mcupm_recv_status))
+			return dev_err_probe(dev, PTR_ERR(lvts_td->mcupm_recv_status),
+					     "Failed to map MCUPM receive status\n");
+	}
 
 	/*
 	 * Depending on the SoC+Firmware combination, the LVTS hardware may be
@@ -1521,6 +1713,47 @@ static void lvts_remove(struct platform_device *pdev)
 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
 		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], false);
 }
+
+/* MT6873 CPU sensors: two A76 controllers and one four-sensor A55 controller. */
+static const struct lvts_ctrl_data mt6873_lvts_mcu_data_ctrl[] = {
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6873_MCU_BIG_CPU0,
+			  .cal_offsets = { 0x04, 0x05, 0x06 } },
+			{ .dt_id = MT6873_MCU_BIG_CPU1,
+			  .cal_offsets = { 0x08, 0x09, 0x0a } },
+		},
+		VALID_SENSOR_MAP(1, 1, 0, 0),
+		.offset = 0x000,
+		.mode = LVTS_MSR_FILTERED_MODE,
+	},
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6873_MCU_BIG_CPU2,
+			  .cal_offsets = { 0x0c, 0x0d, 0x0e } },
+			{ .dt_id = MT6873_MCU_BIG_CPU3,
+			  .cal_offsets = { 0x10, 0x11, 0x12 } },
+		},
+		VALID_SENSOR_MAP(1, 1, 0, 0),
+		.offset = 0x100,
+		.mode = LVTS_MSR_FILTERED_MODE,
+	},
+	{
+		.lvts_sensor = {
+			{ .dt_id = MT6873_MCU_LITTLE_CPU0,
+			  .cal_offsets = { 0x14, 0x15, 0x16 } },
+			{ .dt_id = MT6873_MCU_LITTLE_CPU1,
+			  .cal_offsets = { 0x18, 0x19, 0x1a } },
+			{ .dt_id = MT6873_MCU_LITTLE_CPU2,
+			  .cal_offsets = { 0x1c, 0x1d, 0x1e } },
+			{ .dt_id = MT6873_MCU_LITTLE_CPU3,
+			  .cal_offsets = { 0x20, 0x21, 0x22 } },
+		},
+		VALID_SENSOR_MAP(1, 1, 1, 1),
+		.offset = 0x200,
+		.mode = LVTS_MSR_FILTERED_MODE,
+	},
+};
 
 static const struct lvts_ctrl_data mt7987_lvts_ap_data_ctrl[] = {
 	{
@@ -1607,6 +1840,7 @@ static int lvts_resume(struct device *dev)
 
 static const u32 default_conn_cmds[] = { 0xC103FFFF, 0xC502FF55 };
 static const u32 mt7988_conn_cmds[] = { 0xC103FFFF, 0xC502FC55 };
+static const u32 mt6873_conn_cmds[] = { 0x8103FFFF, 0x8502FC55 };
 
 /*
  * Write device mask: 0xC1030000
@@ -1628,6 +1862,12 @@ static const u32 mt7988_init_cmds[] = {
 	0xC1030300, 0xC1030420, 0xC1030500, 0xC10307A6, 0xC1030CFC,
 	0xC1030A8C, 0xC103098D, 0xC10308F1, 0xC1030B04, 0xC1030E01,
 	0xC10306B8
+};
+
+static const u32 mt6873_init_cmds[] = {
+	0x81030300, 0x810307A6, 0x81030500, 0x81030420,
+	0x81030A84, 0x81030C7C, 0x8103098D, 0x810308F4,
+	0x810308FC, 0x810308F4, 0x81030E01, 0x810306B8,
 };
 
 /*
@@ -2041,6 +2281,22 @@ static const struct lvts_data mt7987_lvts_ap_data = {
 	.def_calibration = 19380,
 };
 
+static const struct lvts_data mt6873_lvts_mcu_data = {
+	.lvts_ctrl	= mt6873_lvts_mcu_data_ctrl,
+	.num_lvts_ctrl	= ARRAY_SIZE(mt6873_lvts_mcu_data_ctrl),
+	.conn_cmd	= mt6873_conn_cmds,
+	.init_cmd	= mt6873_init_cmds,
+	.num_conn_cmd	= ARRAY_SIZE(mt6873_conn_cmds),
+	.num_init_cmd	= ARRAY_SIZE(mt6873_init_cmds),
+	.temp_factor	= LVTS_COEFF_A_MT8195,
+	.temp_offset	= LVTS_COEFF_B_MT8195,
+	.gt_calib_bit_offset = 24,
+	.def_calibration = 35000,
+	.num_cal_offsets = 3,
+	.ops = &lvts_platform_ops_mt7988,
+	.mcupm_thermal_init = true,
+};
+
 static const struct lvts_data mt7988_lvts_ap_data = {
 	.lvts_ctrl	= mt7988_lvts_ap_data_ctrl,
 	.conn_cmd	= mt7988_conn_cmds,
@@ -2185,6 +2441,7 @@ static const struct lvts_data mt8196_lvts_ap_data = {
 };
 
 static const struct of_device_id lvts_of_match[] = {
+	{ .compatible = "mediatek,mt6873-lvts-mcu", .data = &mt6873_lvts_mcu_data },
 	{ .compatible = "mediatek,mt7987-lvts-ap", .data = &mt7987_lvts_ap_data },
 	{ .compatible = "mediatek,mt7988-lvts-ap", .data = &mt7988_lvts_ap_data },
 	{ .compatible = "mediatek,mt8186-lvts", .data = &mt8186_lvts_data },

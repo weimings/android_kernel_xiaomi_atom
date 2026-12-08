@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only Panfrost OPP probe, capped to the vendor 855 MHz / 750 mV point. */
+#include "mt6873-xiaomi-atom-gpu-battery-cma512-test.dts"
+
+&{/gpu@13000000} {
+	operating-points-v2 = <&gpu_opp_table>;
+};
+
+/ {
+	gpu_opp_table: gpu-opp-table {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-358000000 {
+			opp-hz = /bits/ 64 <358000000>;
+			opp-microvolt = <750000>;
+		};
+
+		opp-855000000 {
+			opp-hz = /bits/ 64 <855000000>;
+			opp-microvolt = <750000>;
+		};
+	};
+};

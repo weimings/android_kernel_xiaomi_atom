@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Keep the low display CMA and add a separate high-memory 448 MiB pool. */
+#include "mt6873-xiaomi-atom-gpu-battery.dts"
+
+&{/reserved-memory} {
+	atom_gpu_cma_high: dma-pool@100000000 {
+		compatible = "shared-dma-pool";
+		reusable;
+		reg = <0x1 0x00000000 0x0 0x1c000000>;
+	};
+};

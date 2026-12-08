@@ -1,0 +1,5 @@
+config MTK_CPUFREQ_V1
+	bool "MediaTek MT6873 CPU DVFS (vendor port)"
+	depends on CPU_FREQ && MTK_TINYSYS_IPI
+	help
+	  Vendor cpuhvfs implementation driving MT6873 CPU DVFS through MCUPM.

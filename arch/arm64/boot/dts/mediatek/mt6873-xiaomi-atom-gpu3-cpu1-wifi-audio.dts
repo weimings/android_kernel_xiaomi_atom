@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Audio staged bring-up (2026-11-03): the validated gpu3-cpu1-wifi tree plus
+ * the CS35L41 speaker amplifier on i2c6, so that a single RAM boot can verify
+ *   - i2c6 controller and the amp at 0x40,
+ *   - the MT6359 PMIC codec binding through the mt6397 MFD,
+ * without touching AFE, clocks or the persistent /boot.
+ *
+ * The amp rails are fixed always-on placeholders: the vendor tree does not
+ * describe VA/VP supplies, and the mainline cs35l41 driver requires both.
+ * Replace with real regulators once they are identified.
+ */
+#include "mt6873-xiaomi-atom-gpu3-cpu1-wifi.dts"
+#include <dt-bindings/clock/mt6873-audsys.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/ {
+	amp_va: regulator-amp-va {
+		compatible = "regulator-fixed";
+		regulator-name = "amp-va";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	amp_vp: regulator-amp-vp {
+		compatible = "regulator-fixed";
+		regulator-name = "amp-vp";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&i2c6 {
+	/* Same APDMA handshake as the working I2C0/I2C5 controllers. */
+	compatible = "mediatek,mt6875-i2c";
+	status = "okay";
+
+	speaker_amp: speaker-amp@40 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x40>;
+		/* Vendor uses <&pio 30 0>: the driver releases reset by setting
+		 * the line to 1, so it must be active-high here.
+		 */
+		reset-gpios = <&pio 30 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&pio>;
+		interrupts = <31 IRQ_TYPE_LEVEL_LOW>;
+		VA-supply = <&amp_va>;
+		VP-supply = <&amp_vp>;
+		cirrus,boost-peak-milliamp = <4500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+	};
+};
+
+/*
+ * The mainline mt6359 codec driver requires an "audio-codec" child under the
+ * PMIC node; it is an MFD cell, so there is no standalone DT node.
+ */
+&pmic {
+	audio-codec {
+		mediatek,dmic-mode = <0>;
+		mediatek,mic-type-0 = <0>;
+		mediatek,mic-type-1 = <0>;
+	};
+};
+
+/*
+ * Match the validated i2c0 timing: the vendor node also runs the shared
+ * TOP_MUX_I2C source with a /3 divider.  clock-div=1 made every transfer on
+ * this bus time out during the first staged boot.
+ */
+&i2c6 {
+	clock-div = <3>;
+};
+
+/*
+ * Audio front end.  Register map and memif/IRQ tables come from the vendor
+ * MT6873 tree; the clock tree is modelled on the MT8192 topckgen layout.
+ */
+/ {
+
+	sound {
+		compatible = "mediatek,mt6873-sound-card";
+		mediatek,platform = <&afe>;
+		mediatek,speaker = <&speaker_amp>;
+	};
+
+	/*
+	 * Upstream MT8183 pattern: the audio syscon owns the register window and
+	 * the AFE is its child, so the AFE obtains its regmap from the parent
+	 * (syscon_node_to_regmap).  Both live at 0x11210000 on MT6873.
+	 */
+	audsys: clock-controller@11210000 {
+		compatible = "mediatek,mt6873-audsys", "syscon";
+		reg = <0 0x11210000 0 0x2000>;
+		#clock-cells = <1>;
+
+		afe: audio-controller {
+			compatible = "mediatek,mt6873-audio";
+			interrupts = <GIC_SPI 202 IRQ_TYPE_LEVEL_HIGH>;
+			power-domains = <&audio_domains 0>;
+			/*
+			 * I2S3 pads (GPIO32/33/35, function 1 per the vendor pinmux
+			 * table) drive the CS35L41: the amp does not finish its OTP
+			 * boot until it sees the I2S clocks.
+			 */
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2s3_pins>;
+		clocks = 			<&audsys CLK_AUDSYS_AFE>,
+			<&audsys CLK_AUDSYS_TML>,
+			<&audsys CLK_AUDSYS_22M>,
+			<&audsys CLK_AUDSYS_24M>,
+			<&audsys CLK_AUDSYS_APLL_TUNER>,
+			<&audsys CLK_AUDSYS_APLL2_TUNER>,
+			<&audsys CLK_AUDSYS_I2S1_BCLK>,
+			<&audsys CLK_AUDSYS_I2S2_BCLK>,
+			<&audsys CLK_AUDSYS_I2S3_BCLK>,
+			<&audsys CLK_AUDSYS_I2S4_BCLK>,
+			<&audsys CLK_AUDSYS_DAC>,
+			<&audsys CLK_AUDSYS_DAC_PREDIS>,
+			<&audsys CLK_AUDSYS_ADC>,
+			<&infracfg_ao INFRACFG_AO_AUDIO_26M_BCLK_CK>,
+			<&infracfg_ao INFRACFG_AO_AUDIO_CG>,
+			<&topckgen TOP_MUX_AUDIO>,
+			<&topckgen TOP_MUX_AUD_INTBUS>,
+			<&topckgen TOP_MAINPLL_D4_D4>,
+			<&topckgen TOP_MUX_AUD_1>,
+			<&topckgen TOP_APLL1_CK>,
+			<&topckgen TOP_MUX_AUD_2>,
+			<&topckgen TOP_APLL2_CK>,
+			<&topckgen TOP_MUX_AUD_ENGEN1>,
+			<&topckgen TOP_APLL1_D8>,
+			<&topckgen TOP_MUX_AUD_ENGEN2>,
+			<&topckgen TOP_APLL2_D8>,
+			<&topckgen TOP_I2S0_M_SEL>,
+			<&topckgen TOP_I2S1_M_SEL>,
+			<&topckgen TOP_I2S2_M_SEL>,
+			<&topckgen TOP_I2S3_M_SEL>,
+			<&topckgen TOP_I2S4_M_SEL>,
+			<&topckgen TOP_I2S5_M_SEL>,
+			<&topckgen TOP_APLL12_DIV0>,
+			<&topckgen TOP_APLL12_DIV1>,
+			<&topckgen TOP_APLL12_DIV2>,
+			<&topckgen TOP_APLL12_DIV3>,
+			<&topckgen TOP_APLL12_DIV4>,
+			<&topckgen TOP_APLL12_DIVB>,
+			<&clk26m>;
+		clock-names = 			"aud_afe_clk",
+			"aud_tml_clk",
+			"aud_apll22m_clk",
+			"aud_apll24m_clk",
+			"aud_apll1_tuner_clk",
+			"aud_apll2_tuner_clk",
+			"aud_i2s1_bclk_sw",
+			"aud_i2s2_bclk_sw",
+			"aud_i2s3_bclk_sw",
+			"aud_i2s4_bclk_sw",
+			"aud_dac_clk",
+			"aud_dac_predis_clk",
+			"aud_adc_clk",
+			"mtkaif_26m_clk",
+			"aud_infra_clk",
+			"top_mux_audio",
+			"top_mux_aud_intbus",
+			"top_syspll_d2_d4",
+			"top_mux_aud_1",
+			"top_apll1_ck",
+			"top_mux_aud_2",
+			"top_apll2_ck",
+			"top_mux_aud_eng1",
+			"top_apll1_d8",
+			"top_mux_aud_eng2",
+			"top_apll2_d8",
+			"top_i2s0_m_sel",
+			"top_i2s1_m_sel",
+			"top_i2s2_m_sel",
+			"top_i2s3_m_sel",
+			"top_i2s4_m_sel",
+			"top_i2s5_m_sel",
+			"top_apll12_div0",
+			"top_apll12_div1",
+			"top_apll12_div2",
+			"top_apll12_div3",
+			"top_apll12_div4",
+			"top_apll12_divb",
+			"top_clk26m_clk";
+			status = "okay";
+		};
+	};
+};
+
+/*
+ * Audio MTCMOS domain (downstream SCP_SYS_AUDIO).  The AFE is its only
+ * consumer: leaving the domain off makes every AFE register read return 0 and
+ * the DMA/IRQ never advance.  The 26 MHz audio bus clock and the infra audio
+ * gate are listed on the domain node so the scpsys power-on sequence runs with
+ * them already enabled (the SRAM power-down delay IP needs the 26 MHz clock).
+ */
+&{/spm-syscon@10006000} {
+	audio_domains: audio-power-controller {
+		compatible = "mediatek,mt6873-audio-power-controller";
+		#power-domain-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		power-domain@0 {
+			reg = <0>;
+			clocks = <&infracfg_ao INFRACFG_AO_AUDIO_26M_BCLK_CK>,
+				 <&infracfg_ao INFRACFG_AO_AUDIO_CG>;
+			clock-names = "audio_26m", "audio";
+			#power-domain-cells = <0>;
+		};
+	};
+};
+
+/*
+ * I2S3 pad group for the speaker amplifier (vendor aud_gpio_i2s3_on:
+ * GPIO32 = I2S3_BCK, GPIO33 = I2S3_LRCK, GPIO35 = I2S3_DO, all function 1).
+ */
+&pio {
+	i2s3_pins: i2s3-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(32) | 1)>,
+				 <(MTK_PIN_NO(33) | 1)>,
+				 <(MTK_PIN_NO(35) | 1)>;
+			bias-disable;
+		};
+	};
+};
+
+/* The stock keymap uses scan codes 0/1 for volume up/down. */
+#include <dt-bindings/input/input.h>
+
+/ {
+	keypad: keyboard@10010000 {
+		compatible = "mediatek,mt6873-keypad", "mediatek,mt6779-keypad";
+		reg = <0 0x10010000 0 0x1000>;
+		interrupts = <GIC_SPI 74 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&clk26m>;
+		clock-names = "kpd";
+		pinctrl-names = "default";
+		pinctrl-0 = <&volume_key_pins>;
+		keypad,num-rows = <1>;
+		keypad,num-columns = <2>;
+		debounce-delay-ms = <32>;
+		linux,keymap = <MATRIX_KEY(0, 0, KEY_VOLUMEUP)>,
+			       <MATRIX_KEY(0, 1, KEY_VOLUMEDOWN)>;
+	};
+};
+
+&pio {
+	volume_key_pins: volume-key-pins {
+		row-pins {
+			pinmux = <(MTK_PIN_NO(153) | 1)>;
+		};
+		column-pins {
+			pinmux = <(MTK_PIN_NO(154) | 1)>,
+				 <(MTK_PIN_NO(155) | 1)>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+	};
+};

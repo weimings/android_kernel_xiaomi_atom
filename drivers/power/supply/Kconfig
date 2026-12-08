@@ -9,6 +9,15 @@ menuconfig POWER_SUPPLY
 
 if POWER_SUPPLY
 
+config BATTERY_ATOM_ADC
+	tristate "Xiaomi Atom battery monitor"
+	depends on IIO && OF
+	help
+	  Expose the MT6359 battery voltage, current and an OCV-based state of
+	  charge estimate on Xiaomi Atom. The percentage follows terminal
+	  voltage from the vendor pack table, not coulomb counting, and this
+	  driver does not control charging.
+
 config POWER_SUPPLY_DEBUG
 	bool "Power supply debug"
 	help

@@ -121,6 +121,17 @@ properties:
     $ref: /schemas/iio/adc/mediatek,mt6359-auxadc.yaml#
     unevaluatedProperties: false
 
+  accdet:
+    type: object
+    description:
+      Accessory detection interrupt subdevice used by the MT6359 MFD core.
+    properties:
+      compatible:
+        const: mediatek,mt6359-accdet
+    required:
+      - compatible
+    additionalProperties: false
+
   audio-codec:
     type: object
     description:

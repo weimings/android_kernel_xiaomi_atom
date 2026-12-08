@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Atom sensor tree: BMI220 accelerometer/gyroscope on SPI2 and AK09918
+ * magnetometer on i2c1.
+ *
+ * The vendor SCP firmware drives these devices; Linux takes both buses over
+ * directly.  SPI2 (0x11012000) is the bus that answered the BMI220 WHO_AM_I
+ * (0x26) during the 2026-11-07 RAM probe.  The MT6873 pin table muxes
+ * GPIO114-117 as SPI2_MI/CSB/MO/CLK (function 1); i2c1 uses GPIO118/119.
+ */
+
+#include "mt6873-xiaomi-atom-gpu3-cpu1-wifi-audio.dts"
+#include <dt-bindings/clock/mt8192-clk.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+
+/ {
+	imp_iic_wrap_ws: clock-controller@11d23000 {
+		compatible = "mediatek,mt8192-imp_iic_wrap_ws";
+		reg = <0 0x11d23000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	i2c1: i2c@11d20000 {
+		compatible = "mediatek,mt6873-i2c";
+		reg = <0 0x11d20000 0 0x1000>, <0 0x10217100 0 0x80>;
+		interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_ws CLK_IMP_IIC_WRAP_WS_I2C1>,
+			 <&infracfg_ao 0x81>;
+		clock-names = "main", "dma";
+		assigned-clocks = <&topckgen TOP_MUX_I2C>;
+		assigned-clock-parents = <&topckgen TOP_MAINPLL_D4_D8>;
+		clock-div = <3>;
+		clock-frequency = <400000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c1_pins>;
+		status = "okay";
+
+		magnetometer@c {
+			compatible = "asahi-kasei,ak09918";
+			reg = <0x0c>;
+			status = "okay";
+		};
+	};
+
+	spi2: spi@11012000 {
+		compatible = "mediatek,mt6765-spi";
+		mediatek,pad-select = <0>;
+		reg = <0 0x11012000 0 0x100>;
+		interrupts = <GIC_SPI 161 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk26m>, <&clk26m>,
+			 <&infracfg_ao INFRACFG_AO_SPI2_CG>;
+		clock-names = "parent-clk", "sel-clk", "spi-clk";
+		mediatek,no-sel-clk;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&spi2_pins>;
+		status = "okay";
+
+		imu@0 {
+			compatible = "bosch,bmi220";
+			reg = <0>;
+			spi-max-frequency = <1000000>;
+			status = "okay";
+		};
+	};
+};
+
+&pio {
+	i2c1_pins: i2c1-pins-0 {
+		bus-pins {
+			pinmux = <(MTK_PIN_NO(118) | 1)>,
+				 <(MTK_PIN_NO(119) | 1)>;
+			input-enable;
+		};
+	};
+
+	spi2_pins: spi2-pins {
+		pins_cmd_dat {
+			pinmux = <(MTK_PIN_NO(114) | 1)>,
+				 <(MTK_PIN_NO(115) | 1)>,
+				 <(MTK_PIN_NO(116) | 1)>,
+				 <(MTK_PIN_NO(117) | 1)>;
+			input-enable;
+		};
+	};
+};
+
+#include "mt6873-xiaomi-atom-gpu-dvfs.dtsi"

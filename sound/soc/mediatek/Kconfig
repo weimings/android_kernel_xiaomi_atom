@@ -140,6 +140,25 @@ config SND_SOC_MT8173_RT5650_RT5676
 	  Select Y if you have such device.
 	  If unsure select "N".
 
+config SND_SOC_MT6873
+	tristate "ASoC support for Mediatek MT6873 chip"
+	depends on ARCH_MEDIATEK
+	select SND_SOC_MEDIATEK
+	select REGMAP_MMIO
+	help
+	  This adds ASoC platform driver support for Mediatek MT6873 chip
+	  that can be used with other codecs.
+
+config SND_SOC_MT6873_MT6359_CS35L41
+	tristate "ASoC Audio driver for MT6873 with MT6359 and CS35L41"
+	depends on I2C && GPIOLIB
+	depends on SND_SOC_MT6873
+	select SND_SOC_MT6359
+	select SND_SOC_CS35L41_I2C
+	help
+	  This adds ASoC driver for Mediatek MT6873 based boards using the
+	  MT6359 PMIC codec with a Cirrus CS35L41 speaker amplifier.
+
 config SND_SOC_MT8183
 	tristate "ASoC support for Mediatek MT8183 chip"
 	depends on ARCH_MEDIATEK

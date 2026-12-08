@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Persistent Wi-Fi baseline: the running gpu3-cpu1 base tree
+ * (mt6873-xiaomi-atom-gpu3-cpu-init-nopmic, i.e. without the MT6315 pmic@6
+ * VPROC rails that destabilise the desktop) plus the validated MT6873 Wi-Fi
+ * stack (AXI WLAN, WMT, BTIF, CONSYS power domain and EMI MPU).
+ *
+ * Do NOT switch this include back to mt6873-xiaomi-atom-gpu3-cpu.dts: that
+ * tree still carries pmic@6 and mt-cpufreq proc1/proc2-supply, which cause a
+ * solid-colour screen followed by a watchdog reset.
+ */
+#include "mt6873-xiaomi-atom-gpu3-cpu-init-nopmic.dts"
+#include <dt-bindings/pinctrl/mt6873-pinfunc.h>
+
+&{/reserved-memory} {
+		wifi_mem: wifi-reserve-memory {
+			compatible = "shared-dma-pool";
+			no-map;
+			size = <0 0x600000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+		consys_mem: consys-reserve-memory {
+			compatible = "mediatek,consys-reserve-memory";
+			no-map;
+			size = <0 0x400000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+};
+
+/ {
+	wifi@18000000 {
+		compatible = "mediatek,wifi";
+		reg = <0 0x18000000 0 0x100000>;
+		interrupts = <GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH>;
+		memory-region = <&wifi_mem>;
+		status = "okay";
+	};
+
+	consys: consys@18002000 {
+		compatible = "mediatek,mt6873-consys";
+		power-domains = <&conn_domains 0>;
+		pmic = <&pmic>;
+		#address-cells = <2>;
+		#size-cells = <2>;
+		reg = <0 0x18002000 0 0x1000>, <0 0x10007000 0 0x100>,
+		      <0 0x10001000 0 0x1000>, <0 0x10006000 0 0x1000>,
+		      <0 0x18007000 0 0x1000>, <0 0x180b1000 0 0x1000>,
+		      <0 0x180a3000 0 0x1000>, <0 0x180a5000 0 0x800>,
+		      <0 0x180c1000 0 0x1000>, <0 0x18004000 0 0x1000>,
+		      <0 0x1024c000 0 0x40>, <0 0x10003000 0 0x1000>;
+		interrupts = <GIC_SPI 377 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 378 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao INFRACFG_AO_CCIF4_AP_CG>;
+		clock-names = "ccif";
+		memory-region = <&consys_mem>;
+		vcn18-supply = <&mt6359_vcn18_ldo_reg>;
+		vcn13-supply = <&mt6359_vcn13_ldo_reg>;
+		vcn33_1_bt-supply = <&mt6359_vcn33_1_ldo_reg>;
+		vcn33_1_wifi-supply = <&mt6359_vcn33_1_ldo_reg>;
+		vcn33_2_wifi-supply = <&mt6359_vcn33_2_ldo_reg>;
+		pinctrl-names = "default", "gps_lna_state_init",
+				"gps_lna_state_oh", "gps_lna_state_ol";
+		pinctrl-0 = <&consys_pins_default>;
+		pinctrl-1 = <&gpslna_pins_init>;
+		pinctrl-2 = <&gpslna_pins_oh>;
+		pinctrl-3 = <&gpslna_pins_ol>;
+		status = "okay";
+	};
+
+	emicen: emicen@10219000 {
+		compatible = "mediatek,mt6873-emicen", "mediatek,common-emicen";
+		reg = <0 0x10219000 0 0x1000>;
+	};
+
+	emichn: emichn@10235000 {
+		compatible = "mediatek,mt6873-emichn", "mediatek,common-emichn";
+		reg = <0 0x10235000 0 0x1000>, <0 0x10245000 0 0x1000>;
+	};
+
+	emimpu: emimpu@10226000 {
+		compatible = "mediatek,mt6873-emimpu", "mediatek,common-emimpu";
+		reg = <0 0x10226000 0 0x1000>;
+		mediatek,emi-reg = <&emicen>;
+		interrupts = <GIC_SPI 189 IRQ_TYPE_LEVEL_HIGH>;
+		region_cnt = <32>;
+		domain_cnt = <16>;
+		addr_align = <16>;
+		dram_start = /bits/ 64 <0x0000000040000000>;
+		dram_end = /bits/ 64 <0x00000001bfffffff>;
+		dump = <0x1f0 0x1f8 0x1fc>;
+		clear = <0x160 0xffffffff 16>, <0x200 0x00000003 16>,
+			<0x1f0 0x80000000 1>;
+		clear_md = <0x1fc 0x80000000 1>;
+		ctrl_intf = <1>;
+		slverr = <0>;
+	};
+
+	btif: btif@1100c000 {
+		compatible = "mediatek,btif";
+		reg = <0 0x1100c000 0 0x1000>,
+		      <0 0x10217d80 0 0x80>,
+		      <0 0x10217e00 0 0x80>;
+		interrupts = <GIC_SPI 158 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 153 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao INFRACFG_AO_BTIF_CG>,
+			 <&infracfg_ao INFRACFG_AO_AP_DMA_CG>;
+		clock-names = "btifc", "apdmac";
+		status = "okay";
+	};
+};
+
+&{/spm-syscon@10006000} {
+	conn_domains: connectivity-power-controller {
+		compatible = "mediatek,mt6873-conn-power-controller";
+		#power-domain-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		power-domain@0 {
+			reg = <0>;
+			mediatek,infracfg = <&infracfg_ao>;
+			#power-domain-cells = <0>;
+		};
+	};
+};
+
+&pmic {
+	regulators {
+		mt6359_vcn18_ldo_reg: ldo_vcn18 {
+			regulator-name = "vcn18";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-enable-ramp-delay = <240>;
+		};
+
+		mt6359_vcn13_ldo_reg: ldo_vcn13 {
+			regulator-name = "vcn13";
+			regulator-min-microvolt = <900000>;
+			regulator-max-microvolt = <1300000>;
+		};
+
+		mt6359_vcn33_1_ldo_reg: ldo_vcn33_1 {
+			regulator-name = "vcn33_1";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <3500000>;
+			regulator-enable-ramp-delay = <240>;
+		};
+
+		mt6359_vcn33_2_ldo_reg: ldo_vcn33_2 {
+			regulator-name = "vcn33_2";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <3500000>;
+			regulator-enable-ramp-delay = <240>;
+		};
+	};
+};
+
+&pio {
+	consys_pins_default: consys_default {
+	};
+	gpslna_pins_init: gpslna@0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO162__FUNC_GPIO162>;
+			output-low;
+		};
+	};
+	gpslna_pins_oh: gpslna@1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO162__FUNC_GPS_L1_ELNA_EN>;
+		};
+	};
+	gpslna_pins_ol: gpslna@2 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO162__FUNC_GPIO162>;
+			output-low;
+		};
+	};
+};

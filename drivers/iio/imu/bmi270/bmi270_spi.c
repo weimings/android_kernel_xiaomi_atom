@@ -65,12 +65,15 @@ static int bmi270_spi_probe(struct spi_device *spi)
 }
 
 static const struct spi_device_id bmi270_spi_id[] = {
+	{ .name = "bmi220", .driver_data = (kernel_ulong_t)&bmi220_chip_info },
 	{ .name = "bmi260", .driver_data = (kernel_ulong_t)&bmi260_chip_info },
 	{ .name = "bmi270", .driver_data = (kernel_ulong_t)&bmi270_chip_info },
 	{ }
 };
+MODULE_DEVICE_TABLE(spi, bmi270_spi_id);
 
 static const struct of_device_id bmi270_of_match[] = {
+	{ .compatible = "bosch,bmi220", .data = &bmi220_chip_info },
 	{ .compatible = "bosch,bmi260", .data = &bmi260_chip_info },
 	{ .compatible = "bosch,bmi270", .data = &bmi270_chip_info },
 	{ }

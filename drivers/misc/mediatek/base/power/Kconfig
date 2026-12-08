@@ -1,0 +1,1 @@
+source "drivers/misc/mediatek/base/power/cpufreq_v1/Kconfig"

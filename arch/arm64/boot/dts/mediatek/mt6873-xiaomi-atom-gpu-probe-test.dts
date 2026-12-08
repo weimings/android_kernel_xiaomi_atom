@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only GPU identity probe; no dynamic frequency/voltage scaling. */
+#include "mt6873-xiaomi-atom-gpu-supplies-test.dts"
+
+/ {
+	gpu_mfgcfg: clock-controller@13fbf000 {
+		compatible = "mediatek,mt8192-mfgcfg";
+		reg = <0 0x13fbf000 0 0x1000>;
+		#clock-cells = <1>;
+		power-domains = <&gpu_domains 1>;
+	};
+
+	gpu@13000000 {
+		compatible = "mediatek,mt6873-mali", "arm,mali-valhall-jm";
+		reg = <0 0x13000000 0 0x4000>;
+		interrupts = <GIC_SPI 365 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 364 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 363 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "job", "mmu", "gpu";
+		clocks = <&apmixed APMIXED_MFGPLL>, <&gpu_mfgcfg CLK_MFG_BG3D>;
+		clock-names = "core", "bus";
+		mali-supply = <&gpu_vgpu>;
+		power-domains = <&gpu_domains 2>, <&gpu_domains 3>,
+				<&gpu_domains 4>, <&gpu_domains 5>,
+				<&gpu_domains 6>;
+		power-domain-names = "core0", "core1", "core2", "core3", "core4";
+	};
+};

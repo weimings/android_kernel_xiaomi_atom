@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Enable the vendor-derived CPU critical shutdown trips after sensor validation. */
+#include "mt6873-xiaomi-atom-gpu-cma512-opp-thermal-test.dts"
+
+&cpu_big0_crit { type = "critical"; };
+&cpu_big1_crit { type = "critical"; };
+&cpu_big2_crit { type = "critical"; };
+&cpu_big3_crit { type = "critical"; };
+&cpu_little0_crit { type = "critical"; };
+&cpu_little1_crit { type = "critical"; };
+&cpu_little2_crit { type = "critical"; };
+&cpu_little3_crit { type = "critical"; };

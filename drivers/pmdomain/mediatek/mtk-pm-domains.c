@@ -21,6 +21,9 @@
 #include "mt6735-pm-domains.h"
 #include "mt6795-pm-domains.h"
 #include "mt6858-pm-domains.h"
+#include "mt6873-gpu-pm-domains.h"
+#include "mt6873-conn-pm-domains.h"
+#include "mt6873-audio-pm-domains.h"
 #include "mt6893-pm-domains.h"
 #include "mt8167-pm-domains.h"
 #include "mt8173-pm-domains.h"
@@ -72,6 +75,8 @@ struct scpsys_domain {
 	int num_subsys_clks;
 	struct clk_bulk_data *subsys_clks;
 	struct regulator *supply;
+	struct regulator *sram_supply;
+	struct regmap *mfg_way;
 };
 
 struct scpsys {
@@ -282,6 +287,30 @@ static int scpsys_bus_protect_enable(struct scpsys_domain *pd, u8 flags)
 
 static int scpsys_bus_protect_disable(struct scpsys_domain *pd, u8 flags)
 {
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_CONN) && !flags) {
+		static const u8 order[] = { 1, 2, 0 };
+
+		for (int i = 0; i < ARRAY_SIZE(order); i++) {
+			int ret = scpsys_bus_protect_clear(pd, &pd->data->bp_cfg[order[i]]);
+
+			if (ret)
+				return ret;
+		}
+		return 0;
+	}
+	/* MT6873 releases the two protection groups in this hardware order. */
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_MFG_WAY) && !flags) {
+		static const u8 order[] = { 2, 3, 0, 1 };
+
+		for (int i = 0; i < ARRAY_SIZE(order); i++) {
+			int ret = scpsys_bus_protect_clear(pd, &pd->data->bp_cfg[order[i]]);
+
+			if (ret)
+				return ret;
+		}
+		return 0;
+	}
+
 	for (int i = SPM_MAX_BUS_PROT_DATA - 1; i >= 0; i--) {
 		const struct scpsys_bus_prot_data *bpd = &pd->data->bp_cfg[i];
 		int ret;
@@ -699,9 +728,17 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
 
-	ret = scpsys_regulator_enable(pd->supply);
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_MFG | MTK_SCPD_MT6873_CONN)) {
+		ret = regmap_write(scpsys->base, 0, 0x0b160001);
+		if (ret)
+			return ret;
+	}
+	ret = scpsys_regulator_enable(pd->sram_supply);
 	if (ret)
 		return ret;
+	ret = scpsys_regulator_enable(pd->supply);
+	if (ret)
+		goto err_sram_reg;
 
 	ret = clk_bulk_prepare_enable(pd->num_clks, pd->clks);
 	if (ret)
@@ -751,6 +788,12 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 			goto err_disable_subsys_clks;
 	}
 
+	if (pd->mfg_way) {
+		ret = regmap_write(pd->mfg_way, 0x58, 0x1800);
+		if (ret)
+			goto err_disable_sram;
+	}
+
 	ret = scpsys_bus_protect_disable(pd, 0);
 	if (ret < 0)
 		goto err_disable_sram;
@@ -767,6 +810,8 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 err_enable_bus_protect:
 	scpsys_bus_protect_enable(pd, 0);
 err_disable_sram:
+	if (pd->mfg_way)
+		regmap_write(pd->mfg_way, 0x58, 0x1000);
 	if (!MTK_SCPD_CAPS(pd, MTK_SCPD_SIMPLE_PWRSEQ) &&
 	    !MTK_SCPD_CAPS(pd, MTK_SCPD_MODEM_SECURE_PWRSEQ))
 		scpsys_sram_disable(pd);
@@ -778,6 +823,8 @@ err_pwr_ack:
 	clk_bulk_disable_unprepare(pd->num_clks, pd->clks);
 err_reg:
 	scpsys_regulator_disable(pd->supply);
+err_sram_reg:
+	scpsys_regulator_disable(pd->sram_supply);
 	return ret;
 }
 
@@ -786,6 +833,16 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
 
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_MFG | MTK_SCPD_MT6873_CONN)) {
+		ret = regmap_write(scpsys->base, 0, 0x0b160001);
+		if (ret)
+			return ret;
+	}
+	if (pd->mfg_way) {
+		ret = regmap_write(pd->mfg_way, 0x58, 0x1000);
+		if (ret)
+			return ret;
+	}
 	ret = scpsys_bus_protect_enable(pd, 0);
 	if (ret < 0)
 		return ret;
@@ -830,6 +887,7 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 	clk_bulk_disable_unprepare(pd->num_clks, pd->clks);
 
 	scpsys_regulator_disable(pd->supply);
+	scpsys_regulator_disable(pd->sram_supply);
 
 	return 0;
 }
@@ -899,6 +957,12 @@ generic_pm_domain *scpsys_add_one_domain(struct scpsys *scpsys, struct device_no
 	pd->data = domain_data;
 	pd->hwv_data = hwv_domain_data;
 	pd->scpsys = scpsys;
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_MFG_WAY)) {
+		pd->mfg_way = syscon_regmap_lookup_by_phandle(node, "mediatek,mfg-way");
+		if (IS_ERR(pd->mfg_way))
+			return dev_err_cast_probe(scpsys->dev, pd->mfg_way,
+					  "%pOF: failed to get MFG way control\n", node);
+	}
 
 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_DOMAIN_SUPPLY)) {
 		pd->supply = devm_of_regulator_get_optional(scpsys->dev, node, "domain");
@@ -906,6 +970,12 @@ generic_pm_domain *scpsys_add_one_domain(struct scpsys *scpsys, struct device_no
 			return dev_err_cast_probe(scpsys->dev, pd->supply,
 				      "%pOF: failed to get power supply.\n",
 				      node);
+	}
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MT6873_MFG_ROOT)) {
+		pd->sram_supply = devm_of_regulator_get_optional(scpsys->dev, node, "sram");
+		if (IS_ERR(pd->sram_supply))
+			return dev_err_cast_probe(scpsys->dev, pd->sram_supply,
+					  "%pOF: failed to get MFG SRAM supply\n", node);
 	}
 
 	num_clks = of_clk_get_parent_count(node);
@@ -1320,6 +1390,18 @@ static const struct of_device_id scpsys_of_match[] = {
 	{
 		.compatible = "mediatek,mt8189-power-controller",
 		.data = &mt8189_scpsys_data,
+	},
+	{
+		.compatible = "mediatek,mt6873-gpu-power-controller",
+		.data = &mt6873_gpu_scpsys_data,
+	},
+	{
+		.compatible = "mediatek,mt6873-conn-power-controller",
+		.data = &mt6873_conn_scpsys_data,
+	},
+	{
+		.compatible = "mediatek,mt6873-audio-power-controller",
+		.data = &mt6873_audio_scpsys_data,
 	},
 	{
 		.compatible = "mediatek,mt8192-power-controller",

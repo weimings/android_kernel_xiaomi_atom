@@ -18,6 +18,7 @@ description: |
 properties:
   compatible:
     enum:
+      - mediatek,mt6873-lvts-mcu
       - mediatek,mt7987-lvts-ap
       - mediatek,mt7988-lvts-ap
       - mediatek,mt8186-lvts
@@ -31,7 +32,24 @@ properties:
       - mediatek,mt8196-lvts-mcu
 
   reg:
-    maxItems: 1
+    minItems: 1
+    maxItems: 6
+
+  reg-names:
+    minItems: 1
+    maxItems: 6
+    items:
+      enum:
+        - thermal
+        - mcupm-mbox
+        - mcupm-set
+        - mcupm-clr
+        - mcupm-send
+        - mcupm-recv
+
+  mediatek,infracfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: INFRA syscon used by the MT6873 diagnostic to read thermal gate status.
 
   interrupts:
     maxItems: 1
@@ -41,7 +59,7 @@ properties:
 
   resets:
     maxItems: 1
-    description: LVTS reset for clearing temporary data on AP/MCU.
+    description: Optional LVTS reset for clearing temporary data on AP/MCU.
 
   nvmem-cells:
     minItems: 1
@@ -60,6 +78,23 @@ properties:
 
 allOf:
   - $ref: thermal-sensor.yaml#
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6873-lvts-mcu
+    then:
+      properties:
+        reg:
+          minItems: 6
+
+        reg-names:
+          minItems: 6
+          maxItems: 6
+      required:
+        - reg-names
+        - mediatek,infracfg
 
   - if:
       properties:

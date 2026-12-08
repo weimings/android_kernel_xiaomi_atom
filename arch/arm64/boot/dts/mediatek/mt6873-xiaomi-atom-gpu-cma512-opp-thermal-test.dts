@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM test: GPU/CMA candidate plus MT6873 CPU LVTS monitoring. */
+#include "mt6873-xiaomi-atom-gpu-cma512-opp-test.dts"
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+
+&{/} {
+	atom_efuse: efuse@11c10000 {
+		compatible = "mediatek,mt6873-efuse", "mediatek,efuse";
+		reg = <0 0x11c10000 0 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		lvts_calibration: calibration@1c0 {
+			reg = <0x1c0 0x24>;
+		};
+	};
+
+	lvts_mcu: thermal-sensor@11278000 {
+		compatible = "mediatek,mt6873-lvts-mcu";
+		mediatek,infracfg = <&infracfg_ao>;
+		reg = <0 0x11278000 0 0x1000>,
+		      <0 0x0c55fb00 0 0xa0>,
+		      <0 0x0c562004 0 0x4>,
+		      <0 0x0c560074 0 0x4>,
+		      <0 0x0c562000 0 0x4>,
+		      <0 0x0c560078 0 0x4>;
+		reg-names = "thermal", "mcupm-mbox", "mcupm-set", "mcupm-clr",
+			    "mcupm-send", "mcupm-recv";
+		interrupts = <GIC_SPI 170 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao INFRACFG_AO_THERM_CG>;
+		nvmem-cells = <&lvts_calibration>;
+		nvmem-cell-names = "lvts-calib-data-1";
+		#thermal-sensor-cells = <1>;
+	};
+
+	thermal-zones {
+		cpu-big0-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_BIG_CPU0>;
+			trips {
+				cpu_big0_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-big1-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_BIG_CPU1>;
+			trips {
+				cpu_big1_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-big2-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_BIG_CPU2>;
+			trips {
+				cpu_big2_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-big3-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_BIG_CPU3>;
+			trips {
+				cpu_big3_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-little0-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_LITTLE_CPU0>;
+			trips {
+				cpu_little0_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-little1-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_LITTLE_CPU1>;
+			trips {
+				cpu_little1_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-little2-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_LITTLE_CPU2>;
+			trips {
+				cpu_little2_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-little3-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&lvts_mcu MT6873_MCU_LITTLE_CPU3>;
+			trips {
+				cpu_little3_crit: critical {
+					temperature = <117000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+	};
+};

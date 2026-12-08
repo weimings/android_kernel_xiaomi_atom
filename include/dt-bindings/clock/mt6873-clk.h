@@ -4,6 +4,8 @@
 
 /* IDs follow the MT6873 vendor binding used by the stock atom DTB. */
 #define TOP_MUX_AXI			1
+#define TOP_MUX_MFG_PLL			21
+#define TOP_MUX_MFG_REF			22
 #define TOP_MAINPLL_D4_D2		73
 #define TOP_MAINPLL_D7_D2		85
 #define TOP_MUX_PWRAP_ULPOSC		37
@@ -17,20 +19,27 @@
 #define TOP_MUX_USB_TOP			43
 #define TOP_MUX_SSUSB_XHCI		44
 #define TOP_MUX_I2C			45
+#define TOP_MUX_SPMI_MST		66
 #define TOP_UNIVPLL_D5_D2		95
 #define TOP_UNIVPLL_D5_D4		96
+#define TOP_UNIVPLL_D6			98
 #define TOP_UNIVPLL_D6_D4		100
 #define TOP_ULPOSC			131
 #define TOP_OSC_D4			133
 #define TOP_OSC_D8			134
 #define TOP_OSC_D10			135
 #define TOP_OSC_D16			136
+#define TOP_OSC_D20			137
+#define TOP_F26M_CK_D2			140
+#define TOP_MFGPLL_CK			147
 
 /* INFRACFG_AO */
 #define INFRACFG_AO_PMIC_CG_TMR	1
 #define INFRACFG_AO_PMIC_CG_AP	2
+#define INFRACFG_AO_THERM_CG	11
 #define INFRACFG_AO_I2C0_CG	12
 #define INFRACFG_AO_UART0_CG	22
+#define INFRACFG_AO_BTIF_CG	28
 #define INFRACFG_AO_SSUSB_CG	57
 #define INFRACFG_AO_UNIPRO_SYSCLK_CG	66
 #define INFRACFG_AO_UNIPRO_TICK_CG	67
@@ -39,14 +48,53 @@
 #define INFRACFG_AO_UFS_TICK_CG		85
 #define INFRACFG_AO_SSUSB_XHCI_CG	86
 #define INFRACFG_AO_UFS_AXI_CG		92
+#define INFRACFG_AO_CCIF4_AP_CG	113
+#define INFRACFG_AO_AUDIO_CG	49
+#define INFRACFG_AO_AUDIO_26M_BCLK_CK	60
+#define INFRACFG_AO_SPI0_CG		30
+#define INFRACFG_AO_SPI1_CG		62
+#define INFRACFG_AO_SPI2_CG		64
 #define INFRACFG_AO_AP_DMA_CG		129
 #define INFRACFG_AO_AP_DMA_PSEUDO_CG	128
 
+/* Audio: topckgen muxes and divisors (layout shared with MT8192). */
+#define TOP_MUX_AUDIO			35
+#define TOP_MUX_AUD_INTBUS		36
+#define TOP_MUX_AUD_ENGEN1		52
+#define TOP_MUX_AUD_ENGEN2		53
+#define TOP_MUX_AUD_1			56
+#define TOP_MUX_AUD_2			57
+#define TOP_MUX_AUDIO_H			64
+#define TOP_APLL1_CK			104
+#define TOP_APLL1_D2			105
+#define TOP_APLL1_D4			106
+#define TOP_APLL1_D8			107
+#define TOP_APLL2_CK			108
+#define TOP_APLL2_D2			109
+#define TOP_APLL2_D4			110
+#define TOP_APLL2_D8			111
+#define TOP_I2S0_M_SEL			149
+#define TOP_I2S1_M_SEL			150
+#define TOP_I2S2_M_SEL			151
+#define TOP_I2S3_M_SEL			152
+#define TOP_I2S4_M_SEL			153
+#define TOP_I2S5_M_SEL			154
+#define TOP_APLL12_DIV0			159
+#define TOP_APLL12_DIV1			160
+#define TOP_APLL12_DIV2			161
+#define TOP_APLL12_DIV3			162
+#define TOP_APLL12_DIV4			163
+#define TOP_APLL12_DIVB			164
+#define TOP_NR_CLK			165
+
 #define APMIXED_MAINPLL			1
 #define APMIXED_MSDCPLL			3
+#define APMIXED_MFGPLL			6
 #define APMIXED_UNIVPLL		2
+#define APMIXED_APLL1			8
+#define APMIXED_APLL2			9
 #define APMIXED_USBPLL		12
-#define APMIXED_NR_CLK		13
+#define APMIXED_NR_CLK		14
 
 /* MMSYS_CONFIG gates from the MT6873 vendor clock binding. */
 #define MM_DISP_MUTEX0		1

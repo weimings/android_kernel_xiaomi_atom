@@ -10,6 +10,7 @@
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/usb/pd.h>
 
 / {
 	model = "Xiaomi Redmi 10X 5G";
@@ -68,6 +69,7 @@
 		mt6360: pmic@34 {
 			compatible = "mediatek,mt6360";
 			reg = <0x34>;
+			wakeup-source;
 			interrupt-parent = <&pio>;
 			interrupts = <24 IRQ_TYPE_LEVEL_LOW>;
 			interrupt-names = "IRQB";
@@ -82,6 +84,48 @@
 					regulator-min-microvolt = <2800000>;
 					regulator-max-microvolt = <3300000>;
 					regulator-always-on;
+				};
+			};
+
+			mt6360_chg: charger {
+				compatible = "mediatek,mt6360-chg";
+
+				otg_vbus: usb-otg-vbus-regulator {
+					regulator-name = "usb-otg-vbus";
+					regulator-min-microvolt = <4425000>;
+					regulator-max-microvolt = <5825000>;
+				};
+			};
+
+			tcpc {
+				compatible = "mediatek,mt6360-tcpc";
+				interrupt-parent = <&pio>;
+				interrupts = <25 IRQ_TYPE_LEVEL_LOW>;
+				interrupt-names = "PD_IRQB";
+
+				connector {
+					compatible = "usb-c-connector";
+					label = "USB-C";
+					data-role = "dual";
+					power-role = "dual";
+					try-power-role = "sink";
+					source-pdos = <PDO_FIXED(5000, 1500,
+						PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
+					sink-pdos = <PDO_FIXED(5000, 3000,
+						PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
+					op-sink-microwatt = <15000000>;
+
+					ports {
+						#address-cells = <1>;
+						#size-cells = <0>;
+
+						port@0 {
+							reg = <0>;
+							mt6360_usb_hs: endpoint {
+								remote-endpoint = <&usb_hs>;
+							};
+						};
+					};
 				};
 			};
 		};
@@ -146,6 +190,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a55";
 			enable-method = "psci";
 			reg = <0x000>;
+			capacity-dmips-mhz = <382>;
 		};
 
 		cpu1: cpu@100 {
@@ -153,6 +198,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a55";
 			enable-method = "psci";
 			reg = <0x100>;
+			capacity-dmips-mhz = <382>;
 		};
 
 		cpu2: cpu@200 {
@@ -160,6 +206,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a55";
 			enable-method = "psci";
 			reg = <0x200>;
+			capacity-dmips-mhz = <382>;
 		};
 
 		cpu3: cpu@300 {
@@ -167,6 +214,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a55";
 			enable-method = "psci";
 			reg = <0x300>;
+			capacity-dmips-mhz = <382>;
 		};
 
 		cpu4: cpu@400 {
@@ -174,6 +222,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a76";
 			enable-method = "psci";
 			reg = <0x400>;
+			capacity-dmips-mhz = <1024>;
 		};
 
 		cpu5: cpu@500 {
@@ -181,6 +230,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a76";
 			enable-method = "psci";
 			reg = <0x500>;
+			capacity-dmips-mhz = <1024>;
 		};
 
 		cpu6: cpu@600 {
@@ -188,6 +238,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a76";
 			enable-method = "psci";
 			reg = <0x600>;
+			capacity-dmips-mhz = <1024>;
 		};
 
 		cpu7: cpu@700 {
@@ -195,6 +246,7 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			compatible = "arm,cortex-a76";
 			enable-method = "psci";
 			reg = <0x700>;
+			capacity-dmips-mhz = <1024>;
 		};
 
 		/* Cluster membership matches both the r6 DTS and the live FDT. */
@@ -332,8 +384,36 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 		clock-names = "sys_ck", "ref_ck";
 		phys = <&u2phy PHY_TYPE_USB2>;
 		vusb33-supply = <&vusb>;
-		dr_mode = "peripheral";
+		vbus-supply = <&otg_vbus>;
+		dr_mode = "otg";
+		usb-role-switch;
 		maximum-speed = "high-speed";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		xhci: usb@0 {
+			compatible = "mediatek,mt67xx-xhci", "mediatek,mtk-xhci";
+			reg = <0 0x11200000 0 0x1000>;
+			reg-names = "mac";
+			interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "host";
+			clocks = <&infracfg_ao INFRACFG_AO_SSUSB_XHCI_CG>;
+			clock-names = "sys_ck";
+			phys = <&u2phy PHY_TYPE_USB2>;
+		};
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				usb_hs: endpoint {
+					remote-endpoint = <&mt6360_usb_hs>;
+				};
+			};
+		};
 	};
 
 	tphy: t-phy {
@@ -563,6 +643,19 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 			interrupts = <214 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-controller;
 			#interrupt-cells = <2>;
+
+			adc {
+				compatible = "mediatek,mt6359-auxadc";
+				#io-channel-cells = <1>;
+			};
+
+			rtc {
+				compatible = "mediatek,mt6358-rtc";
+			};
+
+			accdet {
+				compatible = "mediatek,mt6359-accdet";
+			};
 
 			keys {
 				compatible = "mediatek,mt6359-keys";

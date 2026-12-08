@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Persistent Atom boot configuration: panfrost GPU bring-up plus the
+ * MT6359 battery monitor.
+ *
+ * GPU side is inherited from mt6873-xiaomi-atom-gpu-probe-test.dts (SPMI
+ * regulators, MFG power domains, mfgcfg clocks, gpu@13000000) -- that is the
+ * tree the panel-based panfrost test ran on.  Battery side mirrors
+ * mt6873-xiaomi-atom-battery-test.dts.
+ */
+#include "mt6873-xiaomi-atom-gpu-probe-test.dts"
+#include <dt-bindings/iio/adc/mediatek,mt6359-auxadc.h>
+
+&pmic {
+	atom_adc: adc {
+	};
+};
+
+/ {
+	battery-monitor {
+		compatible = "xiaomi,atom-battery";
+		io-channels = <&atom_adc MT6359_AUXADC_BATADC>,
+			      <&atom_adc MT6359_AUXADC_IBAT>;
+		io-channel-names = "voltage", "current";
+		power-supplies = <&mt6360_chg>;
+		atom,profile = <2>;	/* 25 C bucket of the vendor table */
+		atom,poll-ms = <30000>;
+	};
+};

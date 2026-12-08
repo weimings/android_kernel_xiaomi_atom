@@ -89,4 +89,32 @@ config MTK_SOCINFO
 	  information about the SoC to the userspace including the
 	  manufacturer name, marketing name and soc name.
 
+config MTK_MBOX
+	tristate "MediaTek mbox controller support"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	help
+	  MediaTek tinysys mailbox controller used to exchange messages with
+	  the SSPM/MCUPM firmware.
+
+config MTK_TINYSYS_IPI
+	tristate "MediaTek tinysys IPI support"
+	depends on MTK_MBOX
+	help
+	  Inter-processor interrupt transport on top of the MediaTek tinysys
+	  mailbox controller.
+
+config MTK_TINYSYS_MCUPM_SUPPORT
+	bool "MediaTek MCUPM tinysys channel (vendor CPU DVFS)"
+	depends on MTK_TINYSYS_IPI
+	help
+	  Expose the MCUPM tinysys channel and compile the vendor CPU DVFS
+	  (cpuhvfs) path that drives CPU frequency/voltage through the MCUPM
+	  firmware.  On MT6873 the vendor cpufreq implementation only talks to
+	  MCUPM when this symbol is set; without it the cpufreq driver is a
+	  read-only/static-frequency provider.
+
+	  This is a bring-up switch: enabling it makes cpuhvfs write the PVT
+	  table into the DVFSP SRAM during early init.  Keep the INIT command
+	  gated until the table/OPP prerequisites have been validated.
+
 endmenu

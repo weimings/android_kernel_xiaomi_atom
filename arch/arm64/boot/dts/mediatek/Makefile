@@ -191,10 +191,17 @@ DTC_FLAGS_mt7988a-bananapi-bpi-r4-pro-8x := -@
 DTC_FLAGS_mt8395-radxa-nio-12l := -@
 
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-sensors.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-ah8.dtb
 
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-poweroff.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-phy.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-power-deps-p1.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-gpu-cma512-opp-thermal-test.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-gpu3-cpu-init-nopmic.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-gpu-cma512-opp-thermal-protection-test.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-fullmem.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ovl-bg-test.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-gpu3-cpu1-wifi.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-gpu3-cpu1-wifi-audio.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-fullmem.dtb

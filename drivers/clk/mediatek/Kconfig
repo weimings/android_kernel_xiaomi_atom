@@ -842,6 +842,14 @@ config COMMON_CLK_MT6873
 	  This driver supports the MT6873 topckgen and infracfg clocks
 	  required by the PMIC wrapper and USB, and the USB PLLs.
 
+config COMMON_CLK_MT6873_AUDSYS
+	tristate "Clock driver for MediaTek MT6873 audsys"
+	depends on COMMON_CLK_MT6873
+	default COMMON_CLK_MT6873
+	help
+	  This driver supports the MT6873 audio subsystem gate clocks
+	  used by the AFE audio front end.
+
 config COMMON_CLK_MT8192
 	tristate "Clock driver for MediaTek MT8192"
 	depends on ARM64 || COMPILE_TEST

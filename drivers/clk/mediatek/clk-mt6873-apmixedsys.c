@@ -10,6 +10,19 @@
 
 static const struct mtk_pll_data usb_plls[] = {
 	{
+		.id = APMIXED_MFGPLL,
+		.name = "mfgpll",
+		.reg = 0x268,
+		.pwr_reg = 0x274,
+		.en_mask = BIT(0),
+		.fmin = 1000000000UL,
+		.fmax = 3800000000UL,
+		.pcwbits = 22,
+		.pcwibits = 8,
+		.pd_reg = 0x26c,
+		.pd_shift = 24,
+		.pcw_reg = 0x26c,
+	}, {
 		.id = APMIXED_MAINPLL,
 		.name = "mainpll",
 		.reg = 0x340,
@@ -66,6 +79,35 @@ static const struct mtk_pll_data usb_plls[] = {
 		.pcw_reg = 0x3c4,
 		.en_reg = 0x3cc,
 		.pll_en_bit = 2,
+	}, {
+		/* APLL1/APLL2 live at the same offsets as on MT8192:
+		 * CON0 0x318/0x32c, CON1 post-div, CON2 PCW, CON4 power.
+		 */
+		.id = APMIXED_APLL1,
+		.name = "apll1",
+		.reg = 0x318,
+		.pwr_reg = 0x328,
+		.fmin = 1000000000UL,
+		.fmax = 3800000000UL,
+		.pcwbits = 32,
+		.pcwibits = 8,
+		.pd_reg = 0x31c,
+		.pd_shift = 24,
+		.tuner_reg = 0x0040,
+		.tuner_en_reg = 0x000c,
+		.pcw_reg = 0x320,
+	}, {
+		.id = APMIXED_APLL2,
+		.name = "apll2",
+		.reg = 0x32c,
+		.pwr_reg = 0x33c,
+		.fmin = 1000000000UL,
+		.fmax = 3800000000UL,
+		.pcwbits = 32,
+		.pcwibits = 8,
+		.pd_reg = 0x330,
+		.pd_shift = 24,
+		.pcw_reg = 0x334,
 	},
 };
 
@@ -119,5 +161,5 @@ static struct platform_driver clk_mt6873_apmixed_driver = {
 };
 module_platform_driver(clk_mt6873_apmixed_driver);
 
-MODULE_DESCRIPTION("MediaTek MT6873 USB PLL clocks");
+MODULE_DESCRIPTION("MediaTek MT6873 apmixedsys PLL clocks");
 MODULE_LICENSE("GPL");

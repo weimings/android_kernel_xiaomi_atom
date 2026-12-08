@@ -10,6 +10,8 @@
 
 struct devfreq;
 struct thermal_cooling_device;
+struct clk;
+struct regulator;
 
 struct panfrost_device;
 
@@ -21,6 +23,20 @@ struct panfrost_devfreq {
 
 	unsigned long current_frequency;
 	unsigned long fast_rate;
+
+	/*
+	 * Some SoCs (e.g. MediaTek) cannot reprogram the GPU PLL while it is
+	 * feeding the GPU: the PLL briefly loses lock and corrupts in-flight
+	 * jobs.  When the DT provides a "core_pll" clock and a "core_ref"
+	 * parent for the core mux, park the GPU on core_ref while the PLL is
+	 * reprogrammed and switch back afterwards.
+	 */
+	struct clk *pll_clk;
+	struct clk *ref_clk;
+	struct clk *pll_parent;
+	struct regulator *reg;
+	bool safe_switch;
+	unsigned long current_voltage;
 
 	ktime_t busy_time;
 	ktime_t idle_time;

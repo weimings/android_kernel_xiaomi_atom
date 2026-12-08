@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* GPU DVFS nodes validated against the Atom Mali-G57 clock tree. */
+/ {
+	gpu_opp_table: gpu-opp-table {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-358000000 {
+			opp-hz = /bits/ 64 <358000000>;
+			opp-microvolt = <750000>;
+		};
+
+		opp-570000000 {
+			opp-hz = /bits/ 64 <570000000>;
+			opp-microvolt = <750000>;
+		};
+
+		opp-684000000 {
+			opp-hz = /bits/ 64 <684000000>;
+			opp-microvolt = <750000>;
+		};
+
+		opp-855000000 {
+			opp-hz = /bits/ 64 <855000000>;
+			opp-microvolt = <750000>;
+		};
+	};
+};
+
+&{/gpu@13000000} {
+	/* Park on the stable reference clock while MFGPLL is reprogrammed. */
+	clocks = <&topckgen TOP_MUX_MFG_PLL>, <&gpu_mfgcfg CLK_MFG_BG3D>,
+		 <&apmixed APMIXED_MFGPLL>, <&topckgen TOP_MUX_MFG_REF>;
+	clock-names = "core", "bus", "core_pll", "core_ref";
+	operating-points-v2 = <&gpu_opp_table>;
+};

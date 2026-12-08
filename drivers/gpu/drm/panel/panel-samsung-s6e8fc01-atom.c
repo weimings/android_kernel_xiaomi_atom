@@ -54,6 +54,31 @@ static void s6e8fc01_write(struct s6e8fc01_atom *ctx, const u8 *data,
 	} while (0)
 
 /*
+ * Kiosk power-key support: let the Weston session blank/unblank the panel
+ * without stopping compositor repaint.  Standard DRM DPMS would also stop
+ * the compositor and make the Waydroid client exit, so expose the panel's
+ * DCS display-on/off command directly.  Write 0 for off, 1 for on.
+ */
+static ssize_t panel_power_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct s6e8fc01_atom *ctx = dev_get_drvdata(dev);
+	unsigned int value;
+
+	if (kstrtouint(buf, 0, &value))
+		return -EINVAL;
+
+	if (value)
+		s6e8fc01_write_seq(ctx, MIPI_DCS_SET_DISPLAY_ON);
+	else
+		s6e8fc01_write_seq(ctx, MIPI_DCS_SET_DISPLAY_OFF);
+
+	return count;
+}
+static DEVICE_ATTR(panel_power, 0644, NULL, panel_power_store);
+
+/*
  * Diagnostic only.  A DCS read needs the panel to be powered, out of reset and
  * to answer the bus turnaround, so it is a much stronger check than "the host
  * accepted the write": it proves the DSI link, the panel supply and the command
@@ -275,6 +300,10 @@ static int s6e8fc01_probe(struct mipi_dsi_device *dsi)
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);
+
+	ret = device_create_file(dev, &dev_attr_panel_power);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to create panel_power\n");
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	/*
@@ -301,6 +330,7 @@ static void s6e8fc01_remove(struct mipi_dsi_device *dsi)
 {
 	struct s6e8fc01_atom *ctx = mipi_dsi_get_drvdata(dsi);
 
+	device_remove_file(&dsi->dev, &dev_attr_panel_power);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 }

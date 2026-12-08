@@ -1,0 +1,16 @@
+source "drivers/misc/mediatek/sspm/Kconfig"
+source "drivers/misc/mediatek/base/power/Kconfig"
+
+config ATOM_WMT_SERVICES
+	bool "Atom MT6873 WMT platform services"
+	depends on ARCH_MEDIATEK && MMC=y
+	help
+	  Provide the MMC and diagnostics interfaces used by the Atom
+	  MT6873 connectivity driver.
+
+config ATOM_EMIMPU
+	bool "MediaTek EMI MPU support for Atom connectivity"
+	depends on ARCH_MEDIATEK && ARM64 && HAVE_ARM_SMCCC
+	help
+	  Provide MediaTek secure-monitor backed EMI MPU services to the Atom
+	  MT6873 CONSYS and Wi-Fi drivers.
