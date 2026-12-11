@@ -102,8 +102,9 @@ static int mtk_rpmsg_send(struct rpmsg_endpoint *ept, const void *data, int len)
 	mdev = to_mtk_rpmsg_endpoint(ept)->mdev;
 	mchan = to_mtk_rpmsg_endpoint(ept)->mchan;
 
+	/* mbox_send() only reads the buffer; the ops prototype lacks const. */
 	return mdev->ops->mbox_send(to_mtk_rpmsg_endpoint(ept),
-		mchan, data, len, 1);
+		mchan, (void *)data, len, 1);
 }
 
 static int mtk_rpmsg_trysend(struct rpmsg_endpoint *ept, const void *data, int len)
@@ -114,8 +115,9 @@ static int mtk_rpmsg_trysend(struct rpmsg_endpoint *ept, const void *data, int l
 	mdev = to_mtk_rpmsg_endpoint(ept)->mdev;
 	mchan = to_mtk_rpmsg_endpoint(ept)->mchan;
 
+	/* mbox_send() only reads the buffer; the ops prototype lacks const. */
 	return mdev->ops->mbox_send(to_mtk_rpmsg_endpoint(ept),
-		mchan, data, len, 0);
+		mchan, (void *)data, len, 0);
 }
 
 static const struct rpmsg_endpoint_ops mtk_rpmsg_endpoint_ops = {

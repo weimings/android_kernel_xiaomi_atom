@@ -193,8 +193,14 @@ static inline void validate_fs_switch(struct fs_struct *old_fs)
 	if (old_fs != userspace_init_fs)
 		return;
 	pr_warn("VFS: Pid 1 stopped sharing filesystem state\n");
-	set_fs_root(userspace_init_fs, &init_fs.root);
-	set_fs_pwd(userspace_init_fs, &init_fs.root);
+	/*
+	 * Android init unshares its mount namespace from PID 1 (second
+	 * stage SetupMountNamespaces) while its property service thread
+	 * keeps using the original fs_struct. Reverting that fs_struct to
+	 * nullfs makes every path lookup in the thread fail with -ENOENT,
+	 * so all SELinux property checks fail and boot stalls. Keep the
+	 * pre-7.3 behaviour: leave the old fs_struct as it was.
+	 */
 }
 
 struct fs_struct *switch_fs_struct(struct fs_struct *new_fs)

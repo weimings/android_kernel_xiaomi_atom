@@ -282,3 +282,4 @@ static struct platform_driver atom_battery_driver = {
 module_platform_driver(atom_battery_driver);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Xiaomi Atom battery monitor (OCV estimate)");
+MODULE_IMPORT_NS("IIO_CONSUMER");
