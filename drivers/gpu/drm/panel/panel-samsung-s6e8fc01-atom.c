@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Samsung S6E8FC01 1080x2400 panel used by Xiaomi Redmi 10X 5G. */
+/*
+ * Samsung S6E8FC01 1080x2400 panel used by Xiaomi Redmi 10X 5G.
+ *
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (mode clock set to the measured refresh rate)
+ */
 
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
@@ -247,8 +252,15 @@ static int s6e8fc01_disable(struct drm_panel *panel)
 	return 0;
 }
 
+/*
+ * The vendor mode says 179222 kHz (63.3 Hz), but the refresh rate is set by
+ * the DSI link: 55.98 Hz at the vendor 1098 Mb/s per lane, and at the
+ * 1188 Mb/s the atom DT uses about 59.86 Hz (vblank period 16.705 ms).
+ * Advertise the measured rate, so userspace (SurfaceFlinger) schedules
+ * frames on the real vsync instead of drifting against it.
+ */
 static const struct drm_display_mode s6e8fc01_mode = {
-	.clock = 179222,
+	.clock = 169461,
 	.hdisplay = 1080,
 	.hsync_start = 1128,
 	.hsync_end = 1142,
