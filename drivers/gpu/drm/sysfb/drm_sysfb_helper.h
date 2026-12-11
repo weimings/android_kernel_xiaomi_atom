@@ -119,8 +119,9 @@ void drm_sysfb_plane_helper_atomic_disable(struct drm_plane *plane,
 int drm_sysfb_plane_helper_get_scanout_buffer(struct drm_plane *plane,
 					      struct drm_scanout_buffer *sb);
 
+/* native formats plus the emulated XRGB8888, XBGR8888 and ABGR8888 */
 #define DRM_SYSFB_PLANE_NFORMATS(_num_native) \
-	((_num_native) + 1)
+	((_num_native) + 3)
 
 #define DRM_SYSFB_PLANE_FORMAT_MODIFIERS \
 	DRM_FORMAT_MOD_LINEAR, \
