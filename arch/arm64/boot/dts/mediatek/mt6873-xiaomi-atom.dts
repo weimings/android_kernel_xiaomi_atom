@@ -575,7 +575,15 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 		/* Vendor panel params carry data_rate = 1098 for this panel;
 		 * deriving it from the pixel clock yields 1075.
 		 */
-		mediatek,data-rate-mbps = <1098>;
+		/*
+		 * 1188 instead of the vendor 1098: at 1098 Mb/s the clock lane
+		 * going to LP on every line stretches the lines and the panel
+		 * runs at 55.98 Hz. Measured: 1180 Mb/s 59.46 Hz, 1194 Mb/s
+		 * 60.16 Hz. Android caps the render rate at 60.0 Hz, so above
+		 * 60 Hz it falls back to half the refresh rate (30 Hz): stay
+		 * just below it.
+		 */
+		mediatek,data-rate-mbps = <1188>;
 		clocks = <&dispsys_config MM_DSI0>,
 			 <&dispsys_config MM_DSI_DSI0>,
 			 <&mipi_tx_config0>;
