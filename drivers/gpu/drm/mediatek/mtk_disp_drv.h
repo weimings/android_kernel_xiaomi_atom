@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (only write OVL/RDMA from the vblank IRQ while still in blanking)
  */
 
 #ifndef _MTK_DISP_DRV_H_
@@ -156,6 +158,7 @@ void mtk_rdma_register_vblank_cb(struct device *dev,
 				 void (*vblank_cb)(void *),
 				 void *vblank_cb_data);
 void mtk_rdma_unregister_vblank_cb(struct device *dev);
+bool mtk_rdma_in_blanking(struct device *dev);
 void mtk_rdma_enable_vblank(struct device *dev);
 void mtk_rdma_disable_vblank(struct device *dev);
 const u32 *mtk_rdma_get_formats(struct device *dev);

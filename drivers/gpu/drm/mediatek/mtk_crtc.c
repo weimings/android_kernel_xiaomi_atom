@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (only write OVL/RDMA from the vblank IRQ while still in blanking)
  */
 
 #include <linux/clk.h>
@@ -647,11 +649,45 @@ update_config_out:
 	mutex_unlock(&mtk_crtc->hw_lock);
 }
 
+static bool mtk_crtc_in_blanking(struct mtk_crtc *mtk_crtc)
+{
+	unsigned int i;
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
+		if (!mtk_ddp_comp_in_blanking(mtk_crtc->ddp_comp[i]))
+			return false;
+	return true;
+}
+
+/* Whether the CPU writes the pending configuration from the vblank IRQ */
+static bool mtk_crtc_cpu_writes(struct mtk_crtc *mtk_crtc)
+{
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+
+	if (priv->data->shadow_register)
+		return false;
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+	if (mtk_crtc->cmdq_client.chan)
+		return false;
+#endif
+	return true;
+}
+
 static void mtk_crtc_ddp_irq(void *data)
 {
 	struct drm_crtc *crtc = data;
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	bool cpu_writes = mtk_crtc_cpu_writes(mtk_crtc);
+	/*
+	 * Without shadow registers or CMDQ the CPU writes the new configuration
+	 * here. If this IRQ is serviced after the next frame started, keep it
+	 * pending for the next vblank instead of tearing the current frame.
+	 */
+	if (cpu_writes && !mtk_crtc_in_blanking(mtk_crtc)) {
+		drm_crtc_handle_vblank(&mtk_crtc->base);
+		return;
+	}
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	struct drm_device *dev = mtk_crtc->base.dev;
@@ -837,8 +873,19 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 				   mtk_crtc->cmdq_vblank_cnt == 0,
 				   msecs_to_jiffies(500));
 #endif
-	/* Wait for planes to be disabled */
-	drm_crtc_wait_one_vblank(crtc);
+	/*
+	 * Without shadow registers or CMDQ the vblank IRQ would write the plane
+	 * disable from the CPU. The atomic helpers post-disable the bridges
+	 * before disabling the CRTC, so with a DSI output no vblank comes any
+	 * more: drm_crtc_wait_one_vblank() ran into its 1 s timeout on every
+	 * screen off (and a quick screen on waited for it). The output has
+	 * stopped, so write the disable now.
+	 */
+	if (mtk_crtc_cpu_writes(mtk_crtc))
+		mtk_crtc_ddp_config(crtc, NULL);
+	else
+		/* Wait for planes to be disabled */
+		drm_crtc_wait_one_vblank(crtc);
 
 	drm_crtc_vblank_off(crtc);
 	mtk_crtc_ddp_hw_fini(mtk_crtc);

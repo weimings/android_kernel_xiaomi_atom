@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (stay in command mode for commands sent while disabled)
  */
 
 #include <linux/bitfield.h>
@@ -816,7 +818,9 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	 */
 	mtk_dsi_stop(dsi);
 
-	mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
+	/* The panel's power-off commands may have left it in command mode already */
+	if (readl(dsi->regs + DSI_MODE_CTRL) & MODE)
+		mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
 	mtk_dsi_reset_engine(dsi);
 	mtk_dsi_lane0_ulp_mode_enter(dsi);
 	mtk_dsi_clk_ulp_mode_enter(dsi);
@@ -1240,7 +1244,15 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 		 recv_cnt, *((u8 *)(msg->tx_buf)));
 
 restore_dsi_mode:
-	if (dsi_mode & MODE) {
+	/*
+	 * Only go back to video mode while the output is enabled. Panels send
+	 * their power-off commands (display off, sleep in) after the CRTC has
+	 * stopped; restarting video mode then, with no pixels coming from RDMA,
+	 * left the engine stuck and the first command of the next power-on
+	 * never completed (DSI_BUSY, no CMD_DONE): the panel stayed dark after
+	 * every second full modeset, e.g. when the composer restarts.
+	 */
+	if ((dsi_mode & MODE) && dsi->enabled) {
 		mtk_dsi_set_mode(dsi);
 		mtk_dsi_start(dsi);
 	}
