@@ -12,6 +12,7 @@
 #include <linux/jiffies.h>
 #include <linux/mutex.h>
 #include <linux/regmap.h>
+#include <linux/workqueue.h>
 #include <linux/rtc.h>
 
 #define RTC_BBPU               0x0000
@@ -57,6 +58,10 @@
 #define RTC_AL_MTH_MASK        0x000f
 #define RTC_AL_YEA_MASK        0x007f
 
+#define RTC_PDN1               0x002c
+#define RTC_PDN1_RECOVERY_MASK GENMASK(5, 4)
+#define RTC_PDN1_FAC_RESET     (1 << 4)
+#define RTC_PDN1_FAST_BOOT     BIT(13)
 #define RTC_PDN2               0x002e
 #define RTC_PDN2_PWRON_ALARM   BIT(4)
 
@@ -69,6 +74,8 @@ struct mtk_rtc_data {
 
 struct mt6397_rtc {
 	struct rtc_device       *rtc_dev;
+	struct notifier_block   reboot_nb;
+	struct delayed_work     fallback_work;
 
 	/* Protect register access from multiple tasks */
 	struct mutex            lock;

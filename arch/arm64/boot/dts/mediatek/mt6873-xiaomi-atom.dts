@@ -651,6 +651,8 @@ ignore_loglevel initcall_debug rdinit=/init atom_probe=20261024s1";
 
 			rtc {
 				compatible = "mediatek,mt6358-rtc";
+				/* LK reads the next boot mode from the RTC spare bits */
+				mediatek,lk-reboot-mode;
 			};
 
 			accdet {

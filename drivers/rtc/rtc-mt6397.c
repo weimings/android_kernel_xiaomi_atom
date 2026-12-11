@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/reboot.h>
 #include <linux/regmap.h>
 #include <linux/rtc.h>
 #include <linux/mfd/mt6397/rtc.h>
@@ -243,6 +244,83 @@ static const struct rtc_class_ops mtk_rtc_ops = {
 	.set_alarm  = mtk_rtc_set_alarm,
 };
 
+static void mtk_rtc_lk_set_pdn1(struct mt6397_rtc *rtc, u32 mask, u32 val)
+{
+	mutex_lock(&rtc->lock);
+	if (!regmap_update_bits(rtc->regmap, rtc->addr_base + RTC_PDN1, mask, val))
+		mtk_rtc_write_trigger(rtc);
+	mutex_unlock(&rtc->lock);
+}
+
+/*
+ * MediaTek LK (little kernel) bootloaders read the next boot mode from the
+ * PMIC RTC spare bits in RTC_PDN1: bit 13 enters fastboot, bits 5:4 = 1
+ * enter recovery. Vendor kernels set them in their restart path
+ * (rtc_mark_fast() / rtc_mark_recovery()). Boards opt in with the
+ * "mediatek,lk-reboot-mode" property.
+ */
+static int mtk_rtc_lk_reboot_notify(struct notifier_block *nb,
+				    unsigned long action, void *data)
+{
+	struct mt6397_rtc *rtc = container_of(nb, struct mt6397_rtc, reboot_nb);
+	const char *cmd = data;
+	size_t len;
+	u32 mask, val;
+
+	if (action != SYS_RESTART || !cmd)
+		return NOTIFY_DONE;
+
+	/* Android appends a reason: "bootloader,bootstrap-apexd-failed" */
+	len = strcspn(cmd, ",");
+
+	if (len == strlen("bootloader") && !strncmp(cmd, "bootloader", len)) {
+		mask = RTC_PDN1_FAST_BOOT | RTC_PDN1_RECOVERY_MASK;
+		val = RTC_PDN1_FAST_BOOT;
+	} else if (len == strlen("recovery") && !strncmp(cmd, "recovery", len)) {
+		mask = RTC_PDN1_RECOVERY_MASK;
+		val = RTC_PDN1_FAC_RESET;
+	} else {
+		return NOTIFY_DONE;
+	}
+
+	mtk_rtc_lk_set_pdn1(rtc, mask, val);
+
+	return NOTIFY_DONE;
+}
+
+/*
+ * Bring-up fallback: with rtc_mt6397.lk_fallback_timeout=N (seconds) the
+ * recovery flag is set at probe, so any reset before userspace reports a
+ * good boot (panic, watchdog, plain reboot) makes LK start recovery.
+ * Writing 1 to lk_boot_ok clears the flag and the timer; if nobody does
+ * within N seconds the kernel reboots into recovery itself.
+ */
+static unsigned int lk_fallback_timeout;
+module_param(lk_fallback_timeout, uint, 0444);
+MODULE_PARM_DESC(lk_fallback_timeout, "seconds until reboot to recovery unless lk_boot_ok is written (0 = off)");
+
+static void mtk_rtc_lk_fallback_fn(struct work_struct *work)
+{
+	pr_emerg("mt6397-rtc: boot not confirmed in %u s, rebooting to recovery\n",
+		 lk_fallback_timeout);
+	kernel_restart("recovery");
+}
+
+static ssize_t lk_boot_ok_store(struct device *dev, struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct mt6397_rtc *rtc = dev_get_drvdata(dev);
+	bool ok;
+
+	if (kstrtobool(buf, &ok) || !ok)
+		return -EINVAL;
+	cancel_delayed_work_sync(&rtc->fallback_work);
+	mtk_rtc_lk_set_pdn1(rtc, RTC_PDN1_RECOVERY_MASK, 0);
+	dev_info(dev, "boot confirmed, recovery fallback cleared\n");
+	return count;
+}
+static DEVICE_ATTR_WO(lk_boot_ok);
+
 static int mtk_rtc_probe(struct platform_device *pdev)
 {
 	struct resource *res;
@@ -293,7 +371,30 @@ static int mtk_rtc_probe(struct platform_device *pdev)
 	rtc->rtc_dev->start_secs = mktime64(1968, 1, 2, 0, 0, 0);
 	rtc->rtc_dev->set_start_time = true;
 
-	return devm_rtc_register_device(rtc->rtc_dev);
+	ret = devm_rtc_register_device(rtc->rtc_dev);
+	if (ret)
+		return ret;
+
+	if (of_property_read_bool(pdev->dev.of_node, "mediatek,lk-reboot-mode")) {
+		rtc->reboot_nb.notifier_call = mtk_rtc_lk_reboot_notify;
+		ret = devm_register_reboot_notifier(&pdev->dev, &rtc->reboot_nb);
+		if (ret)
+			dev_warn(&pdev->dev, "failed to register reboot notifier: %d\n", ret);
+		else
+			dev_info(&pdev->dev, "LK reboot modes (bootloader, recovery) enabled\n");
+
+		if (lk_fallback_timeout) {
+			INIT_DELAYED_WORK(&rtc->fallback_work, mtk_rtc_lk_fallback_fn);
+			ret = device_create_file(&pdev->dev, &dev_attr_lk_boot_ok);
+			if (ret)
+				return ret;
+			mtk_rtc_lk_set_pdn1(rtc, RTC_PDN1_RECOVERY_MASK, RTC_PDN1_FAC_RESET);
+			schedule_delayed_work(&rtc->fallback_work, lk_fallback_timeout * HZ);
+			dev_info(&pdev->dev, "recovery fallback armed, %u s\n", lk_fallback_timeout);
+		}
+	}
+
+	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP
