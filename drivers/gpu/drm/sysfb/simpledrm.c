@@ -2,7 +2,11 @@
 
 #include <linux/aperture.h>
 #include <linux/clk.h>
+#include <linux/dma-map-ops.h>
+#include <linux/dma-mapping.h>
 #include <linux/minmax.h>
+#include <linux/moduleparam.h>
+#include <linux/slab.h>
 #include <linux/of_address.h>
 #include <linux/of_clk.h>
 #include <linux/of_reserved_mem.h>
@@ -38,6 +42,11 @@
 #define DRIVER_DESC	"DRM driver for simple-framebuffer platform devices"
 #define DRIVER_MAJOR	1
 #define DRIVER_MINOR	0
+
+static bool simpledrm_clean_dumb;
+module_param_named(clean_dumb, simpledrm_clean_dumb, bool, 0444);
+MODULE_PARM_DESC(clean_dumb,
+		 "Allocate dumb buffers up front and clean them from the CPU caches [default=false]");
 
 /*
  * Helpers for simplefb
@@ -644,6 +653,19 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 	platform_set_drvdata(pdev, sdev);
 
 	/*
+	 * The device does no DMA; dumb buffers are only mapped for it to clean
+	 * the CPU caches (see simpledrm_dumb_create()). Without a 64-bit mask,
+	 * pages above 4 GiB would be bounced through swiotlb and exhaust it.
+	 */
+	if (simpledrm_clean_dumb) {
+		ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+		if (ret) {
+			drm_warn(dev, "no 64-bit DMA mask (%d), not cleaning dumb buffers\n", ret);
+			simpledrm_clean_dumb = false;
+		}
+	}
+
+	/*
 	 * Hardware settings
 	 */
 
@@ -887,8 +909,46 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 
 DEFINE_DRM_GEM_FOPS(simpledrm_fops);
 
+/*
+ * shmem pages are zeroed through the cached linear mapping. When a dumb
+ * buffer is exported to a GPU that does not snoop the CPU caches,
+ * drm_gem_map_dma_buf() maps it with DMA_ATTR_SKIP_CPU_SYNC, so the dirty
+ * zero lines stay in the CPU caches and are written back at random later,
+ * over what the GPU rendered (64-byte holes in the image). Pin the pages
+ * and map them for the device once at creation: dma_map_sgtable() without
+ * SKIP_CPU_SYNC cleans the lines to memory.
+ */
+static int simpledrm_dumb_create(struct drm_file *file, struct drm_device *dev,
+				 struct drm_mode_create_dumb *args)
+{
+	struct drm_gem_object *obj;
+	struct sg_table *sgt;
+	int ret;
+
+	ret = drm_gem_shmem_dumb_create(file, dev, args);
+	if (ret || !simpledrm_clean_dumb)
+		return ret;
+
+	pr_info_once("simpledrm: cleaning dumb buffers, device %scoherent\n",
+		     dev_is_dma_coherent(dev->dev) ? "" : "non-");
+
+	obj = drm_gem_object_lookup(file, args->handle);
+	if (!obj)
+		return -ENOENT;
+	sgt = drm_gem_shmem_get_pages_sgt(to_drm_gem_shmem_obj(obj));
+	drm_gem_object_put(obj);
+	if (IS_ERR(sgt)) {
+		drm_gem_handle_delete(file, args->handle);
+		return PTR_ERR(sgt);
+	}
+
+	return 0;
+}
+
 static struct drm_driver simpledrm_driver = {
-	DRM_GEM_SHMEM_DRIVER_OPS,
+	/* DRM_GEM_SHMEM_DRIVER_OPS, with our own dumb_create */
+	.gem_prime_import	= drm_gem_shmem_prime_import_no_map,
+	.dumb_create		= simpledrm_dumb_create,
 	DRM_FBDEV_SHMEM_DRIVER_OPS,
 	.name			= DRIVER_NAME,
 	.desc			= DRIVER_DESC,

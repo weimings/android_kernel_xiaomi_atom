@@ -875,7 +875,31 @@ EXPORT_SYMBOL(drm_fb_xrgb8888_to_argb8888);
 
 static void drm_fb_xrgb8888_to_abgr8888_line(void *dbuf, const void *sbuf, unsigned int pixels)
 {
+#if defined(CONFIG_64BIT) && defined(__LITTLE_ENDIAN)
+	/*
+	 * Two pixels per 64-bit word: swap R and B, set A. sysfb uses this for
+	 * every flush of a full-screen ABGR8888 framebuffer (R/B swap is its
+	 * own inverse), so avoid the per-pixel loop.
+	 */
+	u64 *d64 = dbuf;
+	const u64 *s64 = sbuf;
+	unsigned int i, pairs = pixels / 2;
+
+	for (i = 0; i < pairs; i++) {
+		u64 p = s64[i];
+
+		d64[i] = 0xff000000ff000000ull |
+			 (p & 0x0000ff000000ff00ull) |
+			 ((p & 0x000000ff000000ffull) << 16) |
+			 ((p >> 16) & 0x000000ff000000ffull);
+	}
+	if (pixels & 1)
+		((__le32 *)dbuf)[pixels - 1] =
+			cpu_to_le32(drm_pixel_xrgb8888_to_abgr8888(
+				le32_to_cpup((const __le32 *)sbuf + pixels - 1)));
+#else
 	drm_fb_xfrm_line_32to32(dbuf, sbuf, pixels, drm_pixel_xrgb8888_to_abgr8888);
+#endif
 }
 
 /**
