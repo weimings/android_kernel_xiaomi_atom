@@ -192,6 +192,7 @@ DTC_FLAGS_mt8395-radxa-nio-12l := -@
 
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-sensors.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-android.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-ufs-ah8.dtb
 
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6873-xiaomi-atom-poweroff.dtb
