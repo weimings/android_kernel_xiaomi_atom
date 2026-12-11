@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Redmi 10X 5G (atom) for Android bring-up.
+ *
+ * Same hardware description as mt6873-xiaomi-atom-sensors.dts. In addition,
+ * the console and SurfaceFlinger scan out of the framebuffer that LK leaves
+ * running (DSI/OVL/RDMA keep scanning it out after handoff) when the kernel
+ * is built with atom_simplefb.config; with atom_mtkdrm.config the MediaTek
+ * DRM driver drives OVL0 -> RDMA0 -> DSI0 -> S6E8FC01 and the node is off.
+ *
+ * LK framebuffer (stock runtime DT and /sys/class/graphics/fb0 on the stock
+ * kernel): 0x7ae10000, 0x1df0000 bytes (3 buffers), 1080x2400 visible,
+ * stride 4352 bytes (1088 pixels), 32 bpp.
+ */
+
+#include "mt6873-xiaomi-atom-sensors.dts"
+
+/ {
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer@7ae10000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x7ae10000 0 0x1df0000>;
+			width = <1080>;
+			height = <2400>;
+			stride = <4352>;
+			format = "a8r8g8b8";
+			/*
+			 * Panel supply. The panel node sits under DSI, which is not
+			 * probed without DRM_MEDIATEK; without a consumer the LDO is
+			 * turned off as unused about 30 s after boot and the screen
+			 * goes dark. simpledrm keeps every *-supply listed here on.
+			 */
+			vibr-supply = <&mt6359_vibr_ldo_reg>;
+			/*
+			 * Android now drives the display with the MediaTek DRM
+			 * driver (atom_mtkdrm.config); the panel driver holds the
+			 * supply. Set to "okay" with atom_simplefb.config.
+			 */
+			status = "disabled";
+		};
+	};
+};
