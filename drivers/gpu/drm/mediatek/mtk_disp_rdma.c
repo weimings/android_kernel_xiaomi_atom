@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (only write OVL/RDMA from the vblank IRQ while still in blanking)
  */
 
 #include <drm/drm_fourcc.h>
@@ -47,6 +49,7 @@
 #define DISP_RDMA_MEM_SRC_PITCH			0x002c
 #define DISP_RDMA_MEM_GMC_SETTING_0		0x0030
 #define DISP_REG_RDMA_FIFO_CON			0x0040
+#define DISP_REG_RDMA_IN_LINE_CNT		0x0124
 #define RDMA_FIFO_UNDERFLOW_EN				BIT(31)
 #define RDMA_FIFO_PSEUDO_SIZE(bytes)			(((bytes) / 16) << 16)
 #define RDMA_OUTPUT_VALID_FIFO_THRESHOLD(bytes)		((bytes) / 16)
@@ -79,6 +82,7 @@ struct mtk_disp_rdma_data {
 	unsigned int fifo_size;
 	const u32 *formats;
 	size_t num_formats;
+	bool has_in_line_cnt;
 };
 
 /*
@@ -187,6 +191,24 @@ void mtk_rdma_start(struct device *dev)
 void mtk_rdma_stop(struct device *dev)
 {
 	rdma_update_bits(dev, DISP_REG_RDMA_GLOBAL_CON, RDMA_ENGINE_EN, 0);
+}
+
+/*
+ * The vblank IRQ comes when OVL has sent the last line (IN_LINE_CNT equals
+ * the height); IN_LINE_CNT restarts from 0 with the next frame. If the IRQ
+ * is serviced that late (seen 1.3 and 5.4 ms on MT6873, at lines 151 and
+ * 709), writing the layer registers now would switch buffers mid-frame.
+ */
+bool mtk_rdma_in_blanking(struct device *dev)
+{
+	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
+	u32 height;
+
+	if (!rdma->data || !rdma->data->has_in_line_cnt)
+		return true;
+
+	height = readl(rdma->regs + DISP_REG_RDMA_SIZE_CON_1) & 0xfffff;
+	return readl(rdma->regs + DISP_REG_RDMA_IN_LINE_CNT) >= height;
 }
 
 void mtk_rdma_config(struct device *dev, unsigned int width,
@@ -407,6 +429,7 @@ static const struct mtk_disp_rdma_data mt6873_rdma_driver_data = {
 	.fifo_size = 35 * SZ_1K,
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
+	.has_in_line_cnt = true,
 };
 
 static const struct mtk_disp_rdma_data mt8195_rdma_driver_data = {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (MT6873 blend modes, as MT8192)
  */
 
 #include <drm/drm_blend.h>
@@ -788,6 +790,9 @@ static const struct mtk_disp_ovl_data mt6873_ovl_driver_data = {
 	.has_mt6873_golden_settings = true,
 	.layer_nr = 4,
 	.fmt_rgb565_is_0 = true,
+	.blend_modes = BIT(DRM_MODE_BLEND_PREMULTI) |
+		       BIT(DRM_MODE_BLEND_COVERAGE) |
+		       BIT(DRM_MODE_BLEND_PIXEL_NONE),
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
 };
@@ -799,6 +804,9 @@ static const struct mtk_disp_ovl_data mt6873_ovl_2l_driver_data = {
 	.has_mt6873_golden_settings = true,
 	.layer_nr = 2,
 	.fmt_rgb565_is_0 = true,
+	.blend_modes = BIT(DRM_MODE_BLEND_PREMULTI) |
+		       BIT(DRM_MODE_BLEND_COVERAGE) |
+		       BIT(DRM_MODE_BLEND_PIXEL_NONE),
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
 };

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2015 MediaTek Inc.
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (only write OVL/RDMA from the vblank IRQ while still in blanking)
  */
 
 #ifndef MTK_DDP_COMP_H
@@ -64,6 +66,7 @@ struct mtk_ddp_comp_funcs {
 	void (*unregister_vblank_cb)(struct device *dev);
 	void (*enable_vblank)(struct device *dev);
 	void (*disable_vblank)(struct device *dev);
+	bool (*in_blanking)(struct device *dev);
 	unsigned int (*supported_rotations)(struct device *dev);
 	unsigned int (*layer_nr)(struct device *dev);
 	int (*layer_check)(struct device *dev,
@@ -174,6 +177,18 @@ static inline void mtk_ddp_comp_unregister_vblank_cb(struct mtk_ddp_comp *comp)
 {
 	if (comp->funcs && comp->funcs->unregister_vblank_cb)
 		comp->funcs->unregister_vblank_cb(comp->dev);
+}
+
+/*
+ * Whether the component is between frames, so that register writes by the
+ * CPU cannot land in the middle of a frame. Components that cannot tell
+ * report true.
+ */
+static inline bool mtk_ddp_comp_in_blanking(struct mtk_ddp_comp *comp)
+{
+	if (comp->funcs && comp->funcs->in_blanking)
+		return comp->funcs->in_blanking(comp->dev);
+	return true;
 }
 
 static inline void mtk_ddp_comp_enable_vblank(struct mtk_ddp_comp *comp)
