@@ -3,12 +3,14 @@
  * Samsung S6E8FC01 1080x2400 panel used by Xiaomi Redmi 10X 5G.
  *
  * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
- * (mode clock set to the measured refresh rate)
+ * (mode clock set to the measured refresh rate; DCS brightness)
  */
 
+#include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
@@ -25,6 +27,8 @@ struct s6e8fc01_atom {
 	struct regulator *vibr;
 	struct gpio_desc *pm_enable;
 	struct gpio_desc *reset;
+	struct backlight_device *bl;
+	struct mutex lock;	/* prepared state vs. brightness writes */
 	bool prepared;
 	bool enabled;
 	bool dcs_readback;
@@ -57,6 +61,45 @@ static void s6e8fc01_write(struct s6e8fc01_atom *ctx, const u8 *data,
 		static const u8 data[] = { __VA_ARGS__ }; \
 		s6e8fc01_write(ctx, data, ARRAY_SIZE(data)); \
 	} while (0)
+
+/*
+ * Brightness is the DCS display brightness (0x51), 11 bits like the vendor
+ * driver (lcm_setbacklight_cmdq). The vendor driver goes up to 0x7ff only in
+ * high brightness mode; normal operation tops out at 0x3ff, which is also
+ * what the init sequence used to write, so that is the maximum here.
+ */
+#define S6E8FC01_BRIGHTNESS_MAX	0x3ff
+
+static void s6e8fc01_write_brightness(struct s6e8fc01_atom *ctx, int level)
+{
+	u8 data[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS, (level >> 8) & 0x07,
+		      level & 0xff };
+
+	s6e8fc01_write(ctx, data, ARRAY_SIZE(data));
+}
+
+static int s6e8fc01_bl_update_status(struct backlight_device *bl)
+{
+	struct s6e8fc01_atom *ctx = bl_get_data(bl);
+	int ret = 0;
+
+	mutex_lock(&ctx->lock);
+	/* The panel only takes commands while it is powered; prepare() writes
+	 * the current level when it is turned on again. */
+	if (ctx->prepared) {
+		ctx->error = 0;
+		s6e8fc01_write_brightness(ctx, backlight_get_brightness(bl));
+		ret = ctx->error;
+	}
+	mutex_unlock(&ctx->lock);
+
+	return ret;
+}
+
+static const struct backlight_ops s6e8fc01_bl_ops = {
+	.options = BL_CORE_SUSPENDRESUME,
+	.update_status = s6e8fc01_bl_update_status,
+};
 
 /*
  * Kiosk power-key support: let the Weston session blank/unblank the panel
@@ -166,14 +209,16 @@ static int s6e8fc01_init(struct s6e8fc01_atom *ctx)
 	s6e8fc01_write_seq(ctx, 0xb1, 0x80);
 	s6e8fc01_write_seq(ctx, 0xf0, 0xa5, 0xa5);
 	s6e8fc01_write_seq(ctx, 0x53, 0x20);
-	s6e8fc01_write_seq(ctx, 0x51, 0x03, 0xff);
+	/* The panel is being turned on: use the level even if bl_power still
+	 * says off, drm_hwcomposer only unblanks it after the display is up. */
+	s6e8fc01_write_brightness(ctx, ctx->bl->props.brightness);
 	msleep(60);
 	s6e8fc01_write_seq(ctx, 0x29);
 
 	s6e8fc01_debug_reads(ctx, "after display-on");
 
-	/* Brightness is fixed at max by the init table; read it back so a silent
-	 * write failure shows up as a mismatch instead of a dark screen.
+	/* Read the brightness back, so a silent write failure shows up as a
+	 * mismatch instead of a dark screen.
 	 */
 	if (ctx->dcs_readback)
 		s6e8fc01_debug_read(ctx, MIPI_DCS_GET_DISPLAY_BRIGHTNESS, 2,
@@ -182,9 +227,8 @@ static int s6e8fc01_init(struct s6e8fc01_atom *ctx)
 	return ctx->error;
 }
 
-static int s6e8fc01_prepare(struct drm_panel *panel)
+static int s6e8fc01_prepare_locked(struct s6e8fc01_atom *ctx)
 {
-	struct s6e8fc01_atom *ctx = to_s6e8fc01_atom(panel);
 	int ret;
 
 	if (ctx->prepared)
@@ -217,10 +261,20 @@ err_pm_enable:
 	return ret;
 }
 
-static int s6e8fc01_unprepare(struct drm_panel *panel)
+static int s6e8fc01_prepare(struct drm_panel *panel)
 {
 	struct s6e8fc01_atom *ctx = to_s6e8fc01_atom(panel);
+	int ret;
 
+	mutex_lock(&ctx->lock);
+	ret = s6e8fc01_prepare_locked(ctx);
+	mutex_unlock(&ctx->lock);
+
+	return ret;
+}
+
+static int s6e8fc01_unprepare_locked(struct s6e8fc01_atom *ctx)
+{
 	if (!ctx->prepared)
 		return 0;
 
@@ -234,6 +288,18 @@ static int s6e8fc01_unprepare(struct drm_panel *panel)
 	regulator_disable(ctx->vibr);
 	ctx->prepared = false;
 	return ctx->error;
+}
+
+static int s6e8fc01_unprepare(struct drm_panel *panel)
+{
+	struct s6e8fc01_atom *ctx = to_s6e8fc01_atom(panel);
+	int ret;
+
+	mutex_lock(&ctx->lock);
+	ret = s6e8fc01_unprepare_locked(ctx);
+	mutex_unlock(&ctx->lock);
+
+	return ret;
 }
 
 static int s6e8fc01_enable(struct drm_panel *panel)
@@ -312,6 +378,27 @@ static int s6e8fc01_probe(struct mipi_dsi_device *dsi)
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);
+
+	ret = devm_mutex_init(dev, &ctx->lock);
+	if (ret)
+		return ret;
+
+	ctx->bl = devm_backlight_device_register(dev, dev_name(dev), dev, ctx,
+						 &s6e8fc01_bl_ops,
+						 &(const struct backlight_properties) {
+		.type = BACKLIGHT_RAW,
+		/*
+		 * Non-linear: drm_hwcomposer then applies the HLG OETF to
+		 * Android's linear brightness, which undoes the slider's
+		 * perceptual curve, so slider position matches the DCS level.
+		 */
+		.scale = BACKLIGHT_SCALE_NON_LINEAR,
+		.brightness = S6E8FC01_BRIGHTNESS_MAX,
+		.max_brightness = S6E8FC01_BRIGHTNESS_MAX,
+	});
+	if (IS_ERR(ctx->bl))
+		return dev_err_probe(dev, PTR_ERR(ctx->bl),
+				     "failed to register backlight\n");
 
 	ret = device_create_file(dev, &dev_attr_panel_power);
 	if (ret)
